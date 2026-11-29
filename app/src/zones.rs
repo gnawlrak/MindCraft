@@ -395,7 +395,7 @@ impl Editor {
                 let w = world(pt);
                 *size = egui::vec2((w.x - origin.x).max(40.), (w.y - origin.y).max(30.));
                 let r = Rect::from_min_size(frame.origin + origin.to_vec2() * frame.zoom, *size * frame.zoom);
-                ui.painter_at(area).rect_stroke(r, 4. * frame.zoom, Stroke::new(1.5_f32, Color32::from_rgb(46, 189, 255)), egui::StrokeKind::Middle);
+                ui.painter_at(area).rect_stroke(r, 4. * frame.zoom, Stroke::new(1.5_f32, Color32::from_rgb(217, 70, 78)), egui::StrokeKind::Middle);
             }
             if ui.input(|i| i.pointer.primary_released() || !i.pointer.any_down()) {
                 let (id, s) = (id.clone(), *size);

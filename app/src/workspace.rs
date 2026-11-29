@@ -198,7 +198,7 @@ impl Workspace {
         for p in panels.split(',') {
             match p {
                 "format" | "map" => { ed.panel = Panel::Format; ed.inspector_tab = usize::from(p == "format"); }
-                "slide" => { ed.panel = Panel::Format; ed.inspector_tab = 2; }
+                "slide" => { ed.panel = Panel::Slide; }
                 "markers" | "illustrations" | "stickers" => {
                     ed.panel = Panel::Markers;
                     ed.marker_tab = match p { "illustrations" => 1, "stickers" => 2, _ => 0 };
@@ -227,7 +227,7 @@ impl App for Workspace {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let win_size = ctx.screen_rect().size();
         if win_size != self.last_window_size {
             self.last_window_size = win_size;
@@ -238,8 +238,11 @@ impl App for Workspace {
         if theme_changed {
             self.last_system_dark = Some(system_dark);
         }
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("reposition-traffic-lights"))).unwrap_or(false) {
+            self.layout_passes = self.layout_passes.max(2);
+        }
+        crate::macos_window::position_traffic_lights();
         if self.layout_passes > 0 {
-            crate::macos_window::position_traffic_lights();
             crate::macos_window::configure_app_menu(crate::APP_NAME);
             crate::macos_window::sync_dev_dock_icon();
             self.layout_passes -= 1;
@@ -284,7 +287,7 @@ impl App for Workspace {
         }
 
         if self.home {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(crate::APP_NAME.into()));
+            crate::interface::set_window_title(ctx, crate::APP_NAME.into());
             if let Some((doc, source, title)) = self.recovery.clone() {
                 egui::Window::new("恢复未保存的导图")
                     .collapsible(false)
@@ -325,51 +328,76 @@ impl App for Workspace {
                 self.new_tab(None);
             }
             let show_tabs = self.tabs.len() > 1 && !self.editor().focus && !self.editor().pitch.active;
-            if show_tabs {
-                let mut switch_to = None;
-                let mut close_idx = None;
-                let mut add_new = false;
-                egui::TopBottomPanel::top("doc-tabs").exact_height(30.0).show(ctx, |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        for (i, tab) in self.tabs.iter().enumerate() {
-                            let selected = i == self.active;
-                            let name = tab.path.as_ref()
-                                .and_then(|p| p.file_stem())
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("未命名导图");
-                            let label = if tab.dirty { format!("● {name}") } else { name.to_owned() };
-                            let fill = if selected {
-                                if dark { egui::Color32::from_rgb(46, 52, 64) } else { egui::Color32::WHITE }
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            };
-                            egui::Frame::NONE.fill(fill).corner_radius(6.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    if ui.selectable_label(selected, egui::RichText::new(label).size(12.0)).clicked() {
-                                        switch_to = Some(i);
-                                    }
-                                    if self.tabs.len() > 1 && ui.small_button("×").clicked() {
-                                        close_idx = Some(i);
-                                    }
-                                });
-                            });
-                        }
-                        if ui.small_button("+").on_hover_text("新建标签页 (⌘T)").clicked() {
-                            add_new = true;
-                        }
-                    });
-                });
-                if let Some(i) = switch_to { self.active = i; }
-                if let Some(i) = close_idx {
-                    if self.tabs[i].confirm() {
-                        self.tabs.remove(i);
-                        if self.active >= self.tabs.len() { self.active = self.tabs.len() - 1; }
-                    }
-                }
-                if add_new { self.new_tab(None); }
-            }
+            let mut switch_to = None;
+            let mut close_idx = None;
+            let mut add_new = false;
+            let tabs_snapshot: Vec<(String, bool)> = self.tabs.iter().map(|t| {
+                let name = t.path.as_ref()
+                    .and_then(|p| p.file_stem())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("未命名导图")
+                    .to_owned();
+                (name, t.dirty)
+            }).collect();
+            let active_idx = self.active;
+            let pal = crate::interface::ChromePalette::new(dark);
 
-            self.editor_mut().update(ctx, frame);
+            self.editor_mut().update_workspace(ctx, |ctx| {
+                if !show_tabs {
+                    return;
+                }
+                egui::TopBottomPanel::top("doc-tabs")
+                    .exact_height(30.0)
+                    .frame(egui::Frame::new().fill(pal.sidebar_bg).inner_margin(egui::Margin::symmetric(10, 0)))
+                    .show_separator_line(false)
+                    .show(ctx, |ui| {
+                        let bar = ui.max_rect();
+                        ui.painter().hline(0.0..=ctx.screen_rect().width(), bar.bottom() - 0.5, egui::Stroke::new(1.0_f32, pal.line));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            for (i, (name, dirty)) in tabs_snapshot.iter().enumerate() {
+                                let selected = i == active_idx;
+                                let label = if *dirty { format!("● {name}") } else { name.clone() };
+                                let fill = if selected { pal.bar_bg } else { egui::Color32::TRANSPARENT };
+                                let stroke = if selected {
+                                    egui::Stroke::new(1.0_f32, pal.line)
+                                } else {
+                                    egui::Stroke::NONE
+                                };
+                                egui::Frame::NONE
+                                    .fill(fill)
+                                    .stroke(stroke)
+                                    .corner_radius(6.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 3))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if selected {
+                                                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                                                ui.painter().circle_filled(dot.center(), 3.0, pal.acc);
+                                            }
+                                            if ui.selectable_label(selected, egui::RichText::new(label).size(12.0)).clicked() {
+                                                switch_to = Some(i);
+                                            }
+                                            if tabs_snapshot.len() > 1 && ui.small_button("×").clicked() {
+                                                close_idx = Some(i);
+                                            }
+                                        });
+                                    });
+                            }
+                            if ui.small_button("+").on_hover_text("新建标签页 (⌘T)").clicked() {
+                                add_new = true;
+                            }
+                        });
+                    });
+            });
+            if let Some(i) = switch_to { self.active = i; }
+            if let Some(i) = close_idx {
+                if self.tabs[i].confirm() {
+                    self.tabs.remove(i);
+                    if self.active >= self.tabs.len() { self.active = self.tabs.len() - 1; }
+                }
+            }
+            if add_new { self.new_tab(None); }
+
             if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("go-home"))).unwrap_or(false) {
                 self.home = true;
             }
@@ -386,11 +414,6 @@ impl App for Workspace {
             }
             if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("new-tab"))).unwrap_or(false) {
                 self.new_tab(None);
-            }
-            if let Some(saved_path) = self.editor_mut().just_saved.take() {
-                if self.editor().shot.is_none() {
-                    self.library.remember(&saved_path);
-                }
             }
             if let Some(saved_path) = self.editor_mut().just_saved.take() {
                 if self.editor().shot.is_none() {

@@ -1,0 +1,17 @@
+# Logic Map
+
+## UI Frame & Panel Order (`Workspace::update` -> `Editor::update_workspace`)
+1. `Workspace::update` resolves system/user theme (`resolve_dark`), applies `interface::apply_theme(ctx, dark)`, handles macOS traffic lights & pending Finder open-file paths, and processes global shortcuts (`⌘,`, `⌘W`, `Esc`, `⌘1~9`).
+2. In **Home mode** (`self.home == true`): `Library::show` renders the full-height sidebar (`228pt`) and top action bar (`52pt`) + card grid, returning `Option<Choice>` to `Workspace::dispatch`.
+3. In **Editor mode** (`self.home == false`): `Editor::update_workspace` renders in strict top-down/outer-in order when `!self.focus`:
+   - `TopBottomPanel::top("editor-toolbar")` (`44pt`, `84pt` macOS traffic-light inset, 3-zone layout: Left Home/Title/Undo `\u{e2a0}`/Redo `\u{e29f}`/Search, Center map editing tools `联系线/概要/外框/专区/标签/任务/插入`, Right Export/Markers/Format/Settings).
+   - Optional `TopBottomPanel::top("doc-tabs")` (`30pt`) rendered below the 44pt toolbar when `self.tabs.len() > 1`.
+   - `TopBottomPanel::bottom("editor-statusbar")` (`30pt`, left sheet tabs + `+`, right topic counter, zoom controls, and view toggles `导图/大纲/甘特图/专注模式/演说预览`).
+   - `SidePanel::left` (`280pt` Search/Task) & `SidePanel::right` (`276pt` Format/Markers/Notes/Slide).
+   - `CentralPanel` (`gantt::show`, `outliner::show`, or `show_zone_map`).
+4. `SettingsModal::show` renders in `Order::Foreground` above either Home or Editor.
+
+## Brand Color System
+- Unified Coral Red brand accent across `ChromePalette`, `LibraryPalette`, `SettingsModal`, `canvas::FOCUS`, `zones`, `gantt`, `topic_inspector`, and `map_inspector`:
+  - Light: `#D9464E` (`rgb(217, 70, 78)`), soft tint `#FCECED` (`rgb(252, 236, 237)`).
+  - Dark: `#EB5E66` (`rgb(235, 94, 102)`), soft tint `#422428` (`rgb(66, 36, 40)`).

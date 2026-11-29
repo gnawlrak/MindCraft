@@ -8,8 +8,8 @@ use std::sync::Arc;
 const INK: Color32 = Color32::from_rgb(43, 46, 53);
 const MUTED: Color32 = Color32::from_rgb(102, 107, 116);
 const LINE: Color32 = Color32::from_rgb(225, 226, 230);
-const ACC: Color32 = Color32::from_rgb(43, 104, 191);
-const TINT: Color32 = Color32::from_rgb(231, 239, 251);
+const ACC: Color32 = Color32::from_rgb(217, 70, 78);
+const TINT: Color32 = Color32::from_rgb(252, 236, 237);
 
 #[derive(Clone, Copy)]
 pub(crate) struct ChromePalette {
@@ -18,13 +18,14 @@ pub(crate) struct ChromePalette {
     pub line: Color32,
     pub acc: Color32,
     pub tint: Color32,
+    pub bar_bg: Color32,
+    pub sidebar_bg: Color32,
     pub pill_bg: Color32,
     pub pill_border: Color32,
     pub hover_bg: Color32,
     pub active_bg: Color32,
     pub disabled: Color32,
     pub card_format: Color32,
-    pub card_panel: Color32,
     pub menu_hover: Color32,
     pub danger: Color32,
 }
@@ -36,16 +37,17 @@ impl ChromePalette {
                 ink: Color32::from_rgb(242, 245, 250),
                 muted: Color32::from_rgb(176, 184, 198),
                 line: Color32::from_rgb(56, 60, 70),
-                acc: Color32::from_rgb(110, 168, 254),
-                tint: Color32::from_rgb(42, 62, 98),
+                acc: Color32::from_rgb(235, 94, 102),
+                tint: Color32::from_rgb(66, 36, 40),
+                bar_bg: Color32::from_rgb(29, 31, 37),
+                sidebar_bg: Color32::from_rgb(24, 26, 31),
                 pill_bg: Color32::from_rgb(36, 39, 46),
                 pill_border: Color32::from_rgb(62, 67, 78),
                 hover_bg: Color32::from_rgb(52, 56, 66),
                 active_bg: Color32::from_rgb(58, 63, 75),
                 disabled: Color32::from_rgb(112, 118, 132),
                 card_format: Color32::from_rgb(33, 36, 43),
-                card_panel: Color32::from_rgb(36, 39, 46),
-                menu_hover: Color32::from_rgb(52, 64, 88),
+                menu_hover: Color32::from_rgb(66, 38, 42),
                 danger: Color32::from_rgb(248, 113, 113),
             }
         } else {
@@ -55,14 +57,15 @@ impl ChromePalette {
                 line: LINE,
                 acc: ACC,
                 tint: TINT,
+                bar_bg: Color32::WHITE,
+                sidebar_bg: Color32::from_rgb(247, 247, 249),
                 pill_bg: Color32::WHITE,
                 pill_border: Color32::from_black_alpha(16),
                 hover_bg: Color32::from_gray(239),
                 active_bg: Color32::from_gray(237),
                 disabled: Color32::from_gray(188),
                 card_format: Color32::from_rgb(241, 243, 244),
-                card_panel: Color32::from_gray(251),
-                menu_hover: Color32::from_rgb(235, 242, 252),
+                menu_hover: Color32::from_rgb(252, 238, 239),
                 danger: Color32::from_rgb(211, 47, 47),
             }
         }
@@ -100,6 +103,20 @@ pub(crate) fn font_definitions() -> FontDefinitions {
                     f.font_data.insert("cjk".into(), Arc::new(face));
                     for n in [FontFamily::Proportional, FontFamily::Monospace] {
                         f.families.get_mut(&n).unwrap().push("cjk".into());
+                    }
+                    break;
+                }
+            }
+            for path in [
+                "/System/Library/Fonts/Apple Symbols.ttf",
+                "/System/Library/Fonts/SFNS.ttf",
+                "C:/Windows/Fonts/seguisym.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+            ] {
+                if let Ok(bytes) = std::fs::read(path) {
+                    f.font_data.insert("symbols".into(), Arc::new(FontData::from_owned(bytes)));
+                    for n in [FontFamily::Proportional, FontFamily::Monospace] {
+                        f.families.get_mut(&n).unwrap().push("symbols".into());
                     }
                     break;
                 }
@@ -146,7 +163,7 @@ pub fn apply_theme(ctx: &Context, dark: bool) {
         spread: 0,
         color: Color32::from_black_alpha(if dark { 110 } else { 32 }),
     };
-    v.selection.bg_fill = if dark { Color32::from_rgb(56, 108, 212) } else { p.tint };
+    v.selection.bg_fill = if dark { Color32::from_rgb(168, 52, 60) } else { p.tint };
     v.selection.stroke.color = if dark { Color32::WHITE } else { p.acc };
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
@@ -182,11 +199,6 @@ pub(crate) fn menu_sep(ui: &mut Ui) {
 
 fn menu_row(ui: &mut Ui, icon: Option<char>, label: &str, shortcut: Option<&str>, enabled: bool, checked: Option<bool>, danger: bool) -> Response {
     let p = ChromePalette::of(ui);
-    let w = ui.available_width().max(156.);
-    let (r, mut res) = ui.allocate_exact_size(vec2(w, 26.), if enabled { Sense::click() } else { Sense::hover() });
-    if enabled && (res.hovered() || res.has_focus()) {
-        ui.painter().rect_filled(r, 7., p.menu_hover);
-    }
     let fg = if !enabled {
         p.disabled
     } else if danger {
@@ -194,6 +206,16 @@ fn menu_row(ui: &mut Ui, icon: Option<char>, label: &str, shortcut: Option<&str>
     } else {
         p.ink
     };
+    let prefix_w = 8. + if checked.is_some() { 18. } else if icon.is_some() { 20. } else { 0. };
+    let sc_g = shortcut.map(|sc| ui.painter().layout_no_wrap(sc.to_owned(), FontId::proportional(11.5), p.muted));
+    let shortcut_reserve = sc_g.as_ref().map_or(0., |g| g.size().x + 14.);
+    let natural_label_w = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.), fg).size().x;
+    let needed_w = prefix_w + natural_label_w + shortcut_reserve + 10.;
+    let w = ui.available_width().max(needed_w).max(156.);
+    let (r, mut res) = ui.allocate_exact_size(vec2(w, 26.), if enabled { Sense::click() } else { Sense::hover() });
+    if enabled && (res.hovered() || res.has_focus()) {
+        ui.painter().rect_filled(r, 7., p.menu_hover);
+    }
     let mut x = r.left() + 8.;
     if let Some(is_checked) = checked {
         if is_checked {
@@ -204,10 +226,14 @@ fn menu_row(ui: &mut Ui, icon: Option<char>, label: &str, shortcut: Option<&str>
         ui.painter().text(pos2(x + 7., r.center().y), Align2::CENTER_CENTER, ch, FontId::new(13.5, icons()), if enabled && !danger { p.muted } else { fg });
         x += 20.;
     }
-    let text_g = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(13.), fg);
+    let max_label_w = (r.right() - 8. - shortcut_reserve - x).max(40.);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(13.), fg);
+    job.wrap.max_width = max_label_w;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let text_g = ui.painter().layout_job(job);
     ui.painter().galley(pos2(x, r.center().y - text_g.size().y * 0.5), text_g, fg);
-    if let Some(sc) = shortcut {
-        let sc_g = ui.painter().layout_no_wrap(sc.to_owned(), FontId::proportional(11.5), p.muted);
+    if let Some(sc_g) = sc_g {
         ui.painter().galley(pos2(r.right() - 8. - sc_g.size().x, r.center().y - sc_g.size().y * 0.5), sc_g, p.muted);
     }
     res.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
@@ -227,17 +253,6 @@ pub(crate) fn menu_item_danger(ui: &mut Ui, icon: Option<char>, label: &str, ena
 
 pub(crate) fn menu_check(ui: &mut Ui, label: &str, checked: bool) -> Response {
     menu_row(ui, None, label, None, true, Some(checked), false)
-}
-
-fn chrome(ctx: &Context, id: &str, anchor: Align2, offset: Vec2, contents: impl FnOnce(&mut Ui)) {
-    let screen = ctx.available_rect();
-    let pos = anchor.pos_in_rect(&screen) + offset;
-    Area::new(Id::new(id)).pivot(anchor).fixed_pos(pos).movable(false)
-        .default_size(Vec2::ZERO).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing = vec2(1., 0.);
-            ui.spacing_mut().interact_size.y = 30.;
-            ui.allocate_ui_with_layout(vec2(0.,36.),Layout::left_to_right(Align::Center),contents);
-        });
 }
 
 fn popup(ui: &Ui, trigger: &Response, above: bool, width: f32, body: impl FnOnce(&mut Ui)) {
@@ -338,11 +353,11 @@ fn divider(ui: &mut Ui, h: f32) {
 
 fn insert_button(ui: &mut Ui) -> Response {
     let p = ChromePalette::of(ui);
-    let (r,res)=ui.allocate_exact_size(vec2(43.,30.),Sense::click());
-    if res.hovered() || res.has_focus(){ui.painter().rect_filled(r, r.height() * 0.5, p.hover_bg);}
+    let (r,res)=ui.allocate_exact_size(vec2(40.,28.),Sense::click());
+    if res.hovered() || res.has_focus(){ui.painter().rect_filled(r, 8., p.hover_bg);}
     let center=r.center();
-    ui.painter().text(center-vec2(6.,0.),Align2::CENTER_CENTER,'\u{e140}',FontId::new(17.,icons()),p.ink);
-    ui.painter().text(center+vec2(12.,0.),Align2::CENTER_CENTER,'\u{e071}',FontId::new(10.,icons()),p.muted);
+    ui.painter().text(center-vec2(6.,0.),Align2::CENTER_CENTER,'\u{e140}',FontId::new(16.,icons()),p.ink);
+    ui.painter().text(center+vec2(11.,0.),Align2::CENTER_CENTER,'\u{e071}',FontId::new(10.,icons()),p.muted);
     res.widget_info(||WidgetInfo::labeled(WidgetType::Button,true,"插入"));
     res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("插入")
 }
@@ -398,9 +413,9 @@ mod chrome_tests {
         for width in [1180.,760.] { for _ in 0..12 {
             let _=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(width,640.))),..Default::default()}, |ctx| {
                 ed.inspector(ctx);let canvas=ctx.available_rect();
-                let expected=if width>1000. {394.}else{265.};
+                let expected=if width>1000. {280.}else{265.};
                 assert!((canvas.left()-expected).abs()<2.,"left at {} vs {expected}",canvas.left());
-                assert!((canvas.right()-(width-284.)).abs()<2.,"right at {}",canvas.right());
+                assert!((canvas.right()-(width-276.)).abs()<2.,"right at {}",canvas.right());
             });
         }}
         ed.toggle_search();assert_eq!(ed.left,LeftPanel::Closed);assert!(ed.panel==Panel::Markers);
@@ -423,41 +438,50 @@ mod chrome_tests {
                 frame(ctx,ed,760.,vec![Event::PointerMoved(pos),Event::PointerButton{pos,button:PointerButton::Primary,pressed:down,modifiers:Modifiers::NONE}]);
             }
         }
-        let rect = |id: &str| ctx.memory(|m|m.area_rect(Id::new(id)).unwrap());
         for w in [1180.,760.] {
             for _ in 0..3 {frame(&ctx,&mut editor,w,vec![]);}
             let output=frame(&ctx,&mut editor,w,vec![]);
             let ink_y=|name:&str| output.shapes.iter().find_map(|s| match &s.shape {
                 Shape::Text(t) if t.galley.job.text==name => Some(t.pos.y+t.galley.mesh_bounds.center().y), _=>None,
-            }).unwrap();
+            }).unwrap_or_else(|| panic!("missing text: {name}"));
             assert!((ink_y("\u{e158}")-ink_y("\u{e435}")).abs()<1.5,"file export and inspector must share a baseline");
             let summary_color=output.shapes.iter().find_map(|s| match &s.shape {
                 Shape::Text(t) if t.galley.job.text=="\u{e36d}" => Some(t.fallback_color), _=>None,
             }).unwrap();
             assert!(summary_color.r()>150,"a range tool must be dimmed on the root");
+            let _ = ink_y("\u{e2a0}");
+            let _ = ink_y("\u{e29f}");
+            assert!((ink_y("\u{e0f8}") - crate::macos_window::TRAFFIC_LIGHT_CENTER_Y as f32).abs() < 2.0, "home icon y {} vs 22.0", ink_y("\u{e0f8}"));
+            let pal = ChromePalette::new(false);
+            let toolbar_rect = output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.fill == pal.bar_bg && r.rect.top() < 1.0 && (r.rect.width() - w).abs() < 1.0 => Some(r.rect),
+                _ => None,
+            }).expect("editor-toolbar rect");
+            assert!((toolbar_rect.center().y - crate::macos_window::TRAFFIC_LIGHT_CENTER_Y as f32).abs() < 0.6, "toolbar center {} vs 22.0", toolbar_rect.center().y);
             assert!((ink_y("主题: 1 / 13")-ink_y("100%")).abs()<1.5,"count/zoom: {} / {}",ink_y("主题: 1 / 13"),ink_y("100%"));
-            let center=rect("document-tools");
-            assert!((center.top()-16.).abs()<1.);
-            assert!((center.center().x-w*0.5).abs()<1.,"{center:?}");
-            assert!(rect("document-nav").right()+6.<center.left() && center.right()+6.<rect("document-panels").left());
-            assert!(rect("sheet-switcher").right()+6.<rect("document-view").left());
-            assert!(rect("sheet-switcher").width()<210.,"single tab should hug its title: {:?}",rect("sheet-switcher"));
+            let tab_rect = output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.fill == pal.tint && (r.rect.height() - 22.0).abs() < 1.0 && r.rect.center().y > 400.0 => Some(r.rect),
+                _ => None,
+            }).expect("active sheet tab pill");
+            let top_gap = tab_rect.top() - 430.0;
+            let bottom_gap = 460.0 - tab_rect.bottom();
+            assert!((top_gap - bottom_gap).abs() < 1.0, "sheet tab not vertically centered: top_gap={top_gap}, bottom_gap={bottom_gap}, {tab_rect:?}");
         }
         let glyph_center=|glyph:&str, output:FullOutput|output.shapes.into_iter().find_map(|s|match s.shape {
             Shape::Text(t) if t.galley.text()==glyph=>Some(t.pos+t.galley.size()*0.5),_=>None
         }).unwrap();
-        let summary=glyph_center("\u{e36d}",frame(&ctx,&mut editor,760.,vec![]));
-        let before=editor.sheet().clone();click(&ctx,&mut editor,summary);
-        assert_eq!(editor.sheet(),&before);assert!(editor.message.is_empty());
         let preview=glyph_center("\u{e489}",frame(&ctx,&mut editor,760.,vec![]));
-        click(&ctx,&mut editor,preview);assert!(editor.panel==Panel::Format && editor.inspector_tab==2);
+        click(&ctx,&mut editor,preview);assert!(editor.panel==Panel::Slide);
         click(&ctx,&mut editor,preview);assert!(editor.panel==Panel::None);
-        let nav=rect("document-nav"); click(&ctx,&mut editor,nav.left_center()+vec2(19.,0.));
+        let home=glyph_center("\u{e0f8}",frame(&ctx,&mut editor,760.,vec![]));
+        click(&ctx,&mut editor,home);
         assert_eq!(ctx.data(|d|d.get_temp::<bool>(Id::new("go-home"))),Some(true));
-        let tabs=rect("sheet-switcher"); let count=editor.doc.sheets.len();
-        click(&ctx,&mut editor,tabs.right_center()-vec2(19.,0.));
+        let count=editor.doc.sheets.len();
+        let add_sheet=output_pos(&ctx, &mut editor, 760., "\u{e140}", true);
+        click(&ctx,&mut editor,add_sheet);
         assert_eq!(editor.doc.sheets.len(),count+1);
-        let right=rect("document-panels"); click(&ctx,&mut editor,right.right_center()-vec2(20.,0.));
+        let format=glyph_center("\u{e435}",frame(&ctx,&mut editor,760.,vec![]));
+        click(&ctx,&mut editor,format);
         assert!(editor.panel==Panel::Format);
         let text_center = |label:&str, output:FullOutput| {
             output.shapes.into_iter().find_map(|s| match s.shape {
@@ -471,11 +495,14 @@ mod chrome_tests {
         let stop=text_center("300%",frame(&ctx,&mut editor,760.,vec![]));
         click(&ctx,&mut editor,stop);
         assert_eq!(editor.canvas.zoom,3.);
-        editor.path=Some("a-very-long-document-title-that-must-not-overlap-the-center-tools.xmind".into());
-        for _ in 0..12 {editor.add_sheet();}
-        for _ in 0..3 {frame(&ctx,&mut editor,760.,vec![]);}
-        assert!(rect("document-nav").right()+6.<rect("document-tools").left());
-        assert!(rect("sheet-switcher").right()+6.<rect("document-view").left());
+
+        fn output_pos(ctx: &Context, ed: &mut Editor, width: f32, glyph: &str, bottom: bool) -> Pos2 {
+            let out = frame(ctx, ed, width, vec![]);
+            out.shapes.into_iter().filter_map(|s| match s.shape {
+                Shape::Text(t) if t.galley.text() == glyph => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            }).max_by(|a, b| if bottom { a.y.total_cmp(&b.y) } else { b.y.total_cmp(&a.y) }).unwrap()
+        }
     }
 
     #[test]
@@ -515,6 +542,39 @@ mod chrome_tests {
             assert_eq!(r.corner_radius, epaint::CornerRadius::same(15));
         }
     }
+
+    #[test]
+    fn macos_shortcut_glyphs_and_long_menu_rows_render_within_bounds() {
+        let ctx = Context::default();
+        style(&ctx);
+        if cfg!(target_os = "macos") {
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                ctx.fonts(|f| {
+                    let fid = FontId::proportional(12.0);
+                    let missing_uv = f.layout_no_wrap("\u{10FFFE}".into(), fid.clone(), Color32::WHITE).rows[0].glyphs[0].uv_rect;
+                    for ch in ['⇧', '⌥', '⌘'] {
+                        let g = f.layout_no_wrap(ch.to_string(), fid.clone(), Color32::WHITE);
+                        assert_ne!(g.rows[0].glyphs[0].uv_rect, missing_uv, "missing glyph for {ch:?}");
+                    }
+                });
+            });
+        }
+        let mut row_rect = Rect::NOTHING;
+        let out = ctx.run(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))),
+            ..Default::default()
+        }, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(180.);
+                row_rect = menu_item(ui, Some('\u{e0cd}'), "导入 Markdown / OPML / FreeMind…", Some("⇧⌘S"), true).rect;
+            });
+        });
+        for s in &out.shapes {
+            if let Shape::Text(t) = &s.shape {
+                assert!(t.pos.x + t.galley.size().x <= row_rect.right() + 0.5, "text overflowed row: {:?}", t.galley.text());
+            }
+        }
+    }
 }
 
 pub(crate) fn sidebar_tabs(ui:&mut Ui, labels:&[&str],selected:usize)->usize {
@@ -539,303 +599,402 @@ fn subhead(ui: &mut Ui, name: &str) {
 }
 impl Editor {
     fn command_bar(&mut self, ctx: &Context) {
-        let width = ctx.available_rect().width();
-        let native_inset = if cfg!(target_os="macos") && self.left==LeftPanel::Closed {80.} else {0.};
-        let range = !self.selection.is_empty() && !self.selection.iter().any(|id| id==text(&self.sheet()["rootTopic"],"id"));
-        if width < 625. + native_inset {
-            chrome(ctx,"compact-editor-tools",Align2::LEFT_TOP,vec2(8.+native_inset,16.),|ui|pill(self.dark_mode).show(ui,|ui|{
-                let more=tool(ui,'\u{e0ba}',"","导图操作",false,true);
-                popup(ui,&more,false,130.,|ui|{
-                    if ui.button("返回首页").clicked(){ctx.data_mut(|d|d.insert_temp(Id::new("go-home"),true));}
-                    if ui.button("打开导图…").clicked(){self.open();} if ui.button("保存").clicked(){self.save(false);}
-                    if ui.button("联系线").clicked(){self.relation();} if ui.add_enabled(range,Button::new("概要")).clicked(){self.structure("summary");}
-                    if ui.add_enabled(range,Button::new("外框")).clicked(){self.structure("boundary");} if ui.button("标签").clicked(){self.field("标签");}
-                    if ui.add_enabled(self.can_begin_zone(),Button::new("专区")).clicked(){self.begin_zone();}
-                    if ui.button("任务").clicked(){self.open_task();}if ui.button("查找与替换").clicked(){self.toggle_search();}
-                    if ui.button("子主题").clicked(){self.apply(Action::Child(self.selected.clone()));}
-                    if ui.button("自由主题").clicked(){self.apply(Action::Float(0.,155.));}
-                    if ui.button("备注").clicked(){self.field("备注");}
-                });
-            }).inner);
-            self.panel_tools(ctx,true);return;
-        }
-        chrome(ctx, "document-nav", Align2::LEFT_TOP, vec2(8.+native_inset, 16.), |ui| {
-            pill(self.dark_mode).show(ui, |ui| {
-                if tool(ui, '\u{e0f8}', "", "返回首页", false, true).clicked() {
-                    ctx.data_mut(|d| d.insert_temp(Id::new("go-home"), true));
-                }
-            });
-            let title = self.path.as_ref().and_then(|p| p.file_stem()).and_then(|s| s.to_str())
-                .unwrap_or(text(&self.sheet()["rootTopic"], "title"));
-            let max = (width*0.5 - native_inset - 220.).clamp(42., 245.);
-            let title = if title.is_empty() {"未命名导图"} else {title};
-            let muted = ChromePalette::of(ui).muted;
-            let button = if self.dirty {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y=0.;
-                    let button=caption(ui,title,max,false,false);
-                    ui.horizontal(|ui|{ui.add_space(9.);ui.label(RichText::new("已编辑").size(10.).color(muted));});
-                    button
-                }).inner
-            } else {caption(ui,title,max,false,false)}.on_hover_text(format!("{} · 文件与历史记录", title));
-            popup(ui, &button, false, 206., |ui| {
-                if menu_item(ui, Some('\u{e140}'), "新建导图", Some("⌘N"), true).clicked() { self.new_doc(); }
-                if menu_item(ui, Some('\u{e063}'), "从模板新建…", None, true).clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new("open-templates"), true)); }
-                if menu_item(ui, Some('\u{e140}'), "新建标签页", Some("⌘T"), true).clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new("new-tab"), true)); }
-                if menu_item(ui, Some('\u{e0cd}'), "打开…", Some("⌘O"), true).clicked() { self.open(); }
-                if menu_item(ui, Some('\u{e0cd}'), "导入 Markdown / OPML / FreeMind…", None, true).clicked() { self.import_external(); }
-                if menu_item(ui, Some('\u{e150}'), "保存", Some("⌘S"), true).clicked() { self.save(false); }
-                if menu_item(ui, Some('\u{e150}'), "另存为…", Some("⇧⌘S"), true).clicked() { self.save(true); }
-                menu_sep(ui);
-                if menu_item(ui, Some('\u{e154}'), "查找与替换…", Some("⌘F"), true).clicked() { self.toggle_search(); }
-                if menu_item(ui, Some('\u{e132}'), "重命名画布…", None, true).clicked() { self.field("画布名称"); }
-                let mode_label = ctx.data(|d| d.get_temp::<String>(Id::new("theme-label"))).unwrap_or_else(|| if self.dark_mode { "深色".into() } else { "浅色".into() });
-                if menu_item(ui, Some('\u{e157}'), &format!("外观：{mode_label}"), None, true).clicked() {
-                    ctx.data_mut(|d| d.insert_temp(Id::new("cycle-theme"), true));
-                }
-                if menu_item(ui, Some('\u{e157}'), "偏好设置…", None, true).clicked() {
-                    ctx.data_mut(|d| d.insert_temp(Id::new("open-settings"), true));
-                }
-                menu_sep(ui);
-                if menu_item(ui, Some('\u{e07d}'), if self.gantt { "返回导图视图" } else { "甘特图视图" }, None, true).clicked() {
-                    self.gantt = !self.gantt;
-                    if self.gantt { self.outline = false; self.edit = None; }
-                }
-                if menu_item(ui, Some('\u{e489}'), "全屏演说", None, true).clicked() {
-                    self.pitch.active = true;
-                    self.pitch.slide = 0;
-                    self.pitch.revealed = 0;
-                    self.pitch.transition = 0.0;
-                }
-                menu_sep(ui);
-                for (back, text, sc) in [(true, "撤销", "⌘Z"), (false, "重做", "⇧⌘Z")] {
-                    if menu_item(ui, None, text, Some(sc), self.history_available(back)).clicked() { self.history(back); }
-                }
-            });
-        });
-        chrome(ctx, "document-tools", Align2::CENTER_TOP, vec2(0., 16.), |ui| {
-            pill(self.dark_mode).show(ui, |ui| ui.horizontal(|ui| {
-                if tool(ui, '\u{e429}', "", "联系线", self.rel.is_some(), true).clicked() {self.relation();}
-                if tool(ui, '\u{e36d}', "", "概要", false, range).clicked() {self.structure("summary");}
-                if tool(ui, '\u{e1ca}', "", "外框", false, range).clicked() {self.structure("boundary");}
-                if tool(ui, '\u{e439}', "", "专区", self.zone_active(), self.can_begin_zone()).clicked(){self.begin_zone();}
-                if tool(ui, '\u{e182}', "", "标签", self.panel==Panel::Notes && self.field=="标签", true).clicked() {self.field("标签");}
-                 if tool(ui, '\u{e1cf}', "", "任务", self.left==LeftPanel::Task, true).clicked() {self.open_task();}
-                let insert = insert_button(ui);
-                popup(ui, &insert, false, 176., |ui| {
-                    if menu_item(ui, Some('\u{e140}'), "子主题", Some("Tab"), true).clicked() {self.apply(Action::Child(self.selected.clone()));}
-                    if menu_item(ui, Some('\u{e140}'), "同级主题", Some("Return"), true).clicked() {self.apply(Action::Sibling(self.selected.clone()));}
-                    if menu_item(ui, Some('\u{e140}'), "自由主题", None, true).clicked() {
-                        let n = self.sheet()["rootTopic"]["children"]["detached"].as_array().map_or(0, Vec::len);
-                        self.apply(Action::Float(0., 155. + n as f32 * 58.));
-                    }
-                    if menu_item(ui, Some('\u{e077}'), "标注", None, true).clicked() {self.apply(Action::AddCallout(self.selected.clone()));}
-                    menu_sep(ui);
-                    if menu_item(ui, Some('\u{e0f0}'), "本地图片…", None, true).clicked() {self.insert_local_image();}
-                    if menu_item(ui, Some('\u{e130}'), "附件…", None, true).clicked() {self.attach_file();}
-                    if menu_item(ui, Some('\u{e105}'), "超链接…", None, true).clicked() {self.field("超链接");}
-                    if menu_item(ui, Some('\u{e164}'), "公式 (LaTeX)…", None, true).clicked() {self.field("公式");}
-                    if menu_item(ui, Some('\u{e132}'), "备注…", None, true).clicked() {self.field("备注");}
-                });
-            }));
-        });
-        self.panel_tools(ctx,width<720.);
-    }
-    fn panel_tools(&mut self,ctx:&Context,compact:bool){
-        chrome(ctx, "document-panels", Align2::RIGHT_TOP, vec2(-16., 16.), |ui| {
-            if !compact {
-            pill(self.dark_mode).show(ui, |ui| ui.horizontal(|ui| {
-                let export=tool(ui,'\u{e158}',"","分享与导出",false,true);
-                popup(ui,&export,false,192.,|ui|{
-                    if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked(){self.save(true);}
-                    menu_sep(ui);
-                    for (label, ext) in [
-                        ("导出 PNG 图片…", "png"),
-                        ("导出 SVG 矢量图…", "svg"),
-                        ("导出 PDF…", "pdf"),
-                        ("导出 Markdown (.md)…", "md"),
-                        ("导出 Word (.docx)…", "docx"),
-                        ("导出 Excel (.xlsx)…", "xlsx"),
-                        ("导出 PowerPoint (.pptx)…", "pptx"),
-                        ("导出 OPML…", "opml"),
-                    ] {
-                        if menu_item(ui, Some('\u{e158}'), label, None, true).clicked() { self.export_file(ctx, ext); }
-                    }
-                    menu_sep(ui);
-                    if menu_item(ui, Some('\u{e0a3}'), "复制画布大纲", None, true).clicked(){
-                        let mut rows=Vec::new();descend(&self.sheet()["rootTopic"],0,&mut rows);
-                        let outline=rows.into_iter().map(|(depth,_,title)|format!("{}{}","\t".repeat(depth),title)).collect::<Vec<_>>().join("\n");
-                        ctx.copy_text(outline);
-                    }
-                });
-            }));
-            ui.add_space(12.);
-            }
-            pill(self.dark_mode).show(ui, |ui| ui.horizontal(|ui| {
-                for (panel, glyph, name) in [(Panel::Markers, '\u{e167}', "标记、贴纸与插画"), (Panel::Format, '\u{e435}', "格式")] {
-                    let active = self.panel == panel;
-                    if tool(ui, glyph, "", name, active, true).clicked() {
-                        let close=active && (panel!=Panel::Markers || self.marker_tab==0);
-                        self.panel=if close {Panel::None} else {panel};
-                        if panel==Panel::Markers {self.marker_tab=0;}
-                    }
-                }
-            }));
-        });
-    }
-    fn footer(&mut self, ctx: &Context) {
-        let width=ctx.available_rect().width();
-        if width<510. {
-            chrome(ctx,"compact-sheet-controls",Align2::LEFT_BOTTOM,vec2(6.,-8.),|ui|pill(self.dark_mode).show(ui,|ui|{
-                let sheets=tool(ui,'\u{e10b}',"","画布与视图",false,true);
-                popup(ui,&sheets,true,156.,|ui|{for i in 0..self.doc.sheets.len(){if menu_check(ui,text(&self.doc.sheets[i],"title"),self.index==i).clicked(){self.activate_sheet(i);}}
-                    menu_sep(ui);
-                    if menu_item(ui,Some('\u{e140}'),"新建画布",None,true).clicked(){self.add_sheet();}
-                    if menu_item(ui,Some('\u{e10b}'),"切换导图 / 大纲",None,true).clicked(){self.outline=!self.outline;self.edit=None;}
-                    if menu_item(ui,Some('\u{e256}'),"专注模式",None,true).clicked(){self.focus=true;self.zen_started=Some(std::time::Instant::now());}
-                });
-            }).inner);
-            chrome(ctx,"compact-zoom-controls",Align2::RIGHT_BOTTOM,vec2(-6.,-8.),|ui|pill(self.dark_mode).show(ui,|ui|{
-                let fit=caption(ui,&format!("{:.0}%",self.canvas.zoom*100.),52.,false,true);
-                popup(ui,&fit,true,132.,|ui|{if menu_item(ui,None,"放大",Some("⌘+"),true).clicked(){self.zoom_step(true);}if menu_item(ui,None,"缩小",Some("⌘-"),true).clicked(){self.zoom_step(false);}if menu_item(ui,None,"适应画布",Some("⌘0"),true).clicked(){self.canvas.fit();}});
-            }).inner);return;
-        }
-        chrome(ctx, "sheet-switcher", Align2::LEFT_BOTTOM, vec2(16., -16.), |ui| {
-            pill(self.dark_mode).show(ui, |ui| ui.horizontal(|ui| {
-                let cap = (width-390.).clamp(76., 620.);
-                // Limit the scroll viewport, while keeping a single short tab snug.
-                ui.allocate_ui_with_layout(vec2(cap, 30.), Layout::left_to_right(Align::Center), |ui| {
-                    ScrollArea::horizontal().id_salt("sheet-tabs").max_width(cap).min_scrolled_width(0.)
-                        .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for i in 0..self.doc.sheets.len() {
-                                let name = text(&self.doc.sheets[i], "title");
-                                let name = if name.is_empty() {format!("画布 {}", i+1)} else {name.to_owned()};
-                                let tab = caption(ui, &name, 110., i==self.index, false).on_hover_text(name);
-                                if tab.clicked() && self.index!=i { self.activate_sheet(i); }
-                                if tab.double_clicked() { self.field("画布名称"); }
-                                let sheet_count = self.doc.sheets.len();
-                                tab.context_menu(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(0., 2.);
-                                    ui.set_min_width(156.);
-                                    if menu_item(ui, Some('\u{e132}'), "重命名画布", None, true).clicked() {
-                                        if self.index != i { self.activate_sheet(i); }
-                                        self.field("画布名称");
-                                        ui.close_menu();
-                                    }
-                                    if menu_item(ui, Some('\u{e0a3}'), "复制画布", None, true).clicked() {
-                                        self.duplicate_sheet(i);
-                                        ui.close_menu();
-                                    }
-                                    if menu_item(ui, None, "向左移动", None, i > 0).clicked() {
-                                        self.move_sheet(i, i - 1);
-                                        ui.close_menu();
-                                    }
-                                    if menu_item(ui, None, "向右移动", None, i + 1 < sheet_count).clicked() {
-                                        self.move_sheet(i, i + 1);
-                                        ui.close_menu();
-                                    }
-                                    menu_sep(ui);
-                                    if menu_item_danger(ui, Some('\u{e18d}'), "删除画布", sheet_count > 1).clicked() {
-                                        self.delete_sheet(i);
-                                        ui.close_menu();
-                                    }
-                                });
-                                if i==self.index && ui.data(|d|d.get_temp::<usize>(Id::new("last-sheet-tab")))!=Some(i) {
-                                    tab.scroll_to_me(Some(Align::Center));
-                                }
+        let p = ChromePalette::new(self.dark_mode);
+        let width = ctx.screen_rect().width();
+        let native_inset = if cfg!(target_os = "macos") { 84.0 } else { 0.0 };
+        let range = !self.selection.is_empty() && !self.selection.iter().any(|id| id == text(&self.sheet()["rootTopic"], "id"));
+        let show_center = width >= 660.0;
+        let center_w = 256.0_f32;
+
+        TopBottomPanel::top("editor-toolbar")
+            .exact_height(44.0)
+            .frame(Frame::new().fill(p.bar_bg).inner_margin(Margin::symmetric(10, 0)))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                let bar = ui.max_rect();
+                ui.painter().hline(0.0..=width, bar.bottom() - 0.5, Stroke::new(1.0_f32, p.line));
+                let center_rect = Rect::from_center_size(pos2(width * 0.5, bar.center().y), vec2(center_w, bar.height()));
+
+                // Left Zone (after macOS traffic lights)
+                let left_start = bar.left() + native_inset;
+                let left_end = if show_center { (center_rect.left() - 6.0).max(left_start + 80.0) } else { bar.right() - 140.0 };
+                let left_rect = Rect::from_min_max(pos2(left_start, bar.top()), pos2(left_end, bar.bottom()));
+                ui.scope_builder(UiBuilder::new().max_rect(left_rect), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(2., 0.);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if tool(ui, '\u{e0f8}', "", "返回首页", false, true).clicked() {
+                            ctx.data_mut(|d| d.insert_temp(Id::new("go-home"), true));
+                        }
+
+                        let title = self.path.as_ref().and_then(|p| p.file_stem()).and_then(|s| s.to_str())
+                            .unwrap_or(text(&self.sheet()["rootTopic"], "title"));
+                        let title = if title.is_empty() { "未命名导图" } else { title };
+                        let reserve = if left_rect.width() >= 250.0 { 150.0 } else { 112.0 };
+                        let title_cap = (left_rect.width() - reserve).clamp(32.0, 170.0);
+                        let doc_label = if self.dirty { format!("● {title}") } else { title.to_owned() };
+                        let doc_btn = caption(ui, &doc_label, title_cap, false, true)
+                            .on_hover_text(format!("{} · 文件与历史记录", title));
+                        popup(ui, &doc_btn, false, 260., |ui| {
+                            if menu_item(ui, Some('\u{e140}'), "新建导图", Some("⌘N"), true).clicked() { self.new_doc(); }
+                            if menu_item(ui, Some('\u{e063}'), "从模板新建…", None, true).clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new("open-templates"), true)); }
+                            if menu_item(ui, Some('\u{e140}'), "新建标签页", Some("⌘T"), true).clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new("new-tab"), true)); }
+                            if menu_item(ui, Some('\u{e0cd}'), "打开…", Some("⌘O"), true).clicked() { self.open(); }
+                            if menu_item(ui, Some('\u{e0cd}'), "导入 Markdown / OPML / FreeMind…", None, true).clicked() { self.import_external(); }
+                            if menu_item(ui, Some('\u{e150}'), "保存", Some("⌘S"), true).clicked() { self.save(false); }
+                            if menu_item(ui, Some('\u{e150}'), "另存为…", Some("⇧⌘S"), true).clicked() { self.save(true); }
+                            menu_sep(ui);
+                            if menu_item(ui, Some('\u{e154}'), "查找与替换…", Some("⌘F"), true).clicked() { self.toggle_search(); }
+                            if menu_item(ui, Some('\u{e132}'), "重命名画布…", None, true).clicked() { self.field("画布名称"); }
+                            let mode_label = ctx.data(|d| d.get_temp::<String>(Id::new("theme-label"))).unwrap_or_else(|| if self.dark_mode { "深色".into() } else { "浅色".into() });
+                            if menu_item(ui, Some('\u{e157}'), &format!("外观：{mode_label}"), None, true).clicked() {
+                                ctx.data_mut(|d| d.insert_temp(Id::new("cycle-theme"), true));
                             }
-                            ui.data_mut(|d|d.insert_temp(Id::new("last-sheet-tab"),self.index));
+                            if menu_item(ui, Some('\u{e157}'), "偏好设置…", Some("⌘,"), true).clicked() {
+                                ctx.data_mut(|d| d.insert_temp(Id::new("open-settings"), true));
+                            }
+                            menu_sep(ui);
+                            for (back, text, sc) in [(true, "撤销", "⌘Z"), (false, "重做", "⇧⌘Z")] {
+                                if menu_item(ui, Some(if back { '\u{e2a0}' } else { '\u{e29f}' }), text, Some(sc), self.history_available(back)).clicked() { self.history(back); }
+                            }
+                        });
+
+                        divider(ui, 16.);
+                        if tool(ui, '\u{e2a0}', "", "撤销 (⌘Z)", false, self.history_available(true)).clicked() { self.history(true); }
+                        if tool(ui, '\u{e29f}', "", "重做 (⇧⌘Z)", false, self.history_available(false)).clicked() { self.history(false); }
+                        if left_rect.width() >= 250.0 {
+                            if tool(ui, '\u{e154}', "", "查找与替换 (⌘F)", self.left == LeftPanel::Search, true).clicked() {
+                                self.toggle_search();
+                            }
+                        }
+                        if !show_center {
+                            divider(ui, 16.);
+                            let more = tool(ui, '\u{e0ba}', "", "导图操作", false, true);
+                            popup(ui, &more, false, 150., |ui| {
+                                if menu_item(ui, Some('\u{e140}'), "子主题", Some("Tab"), true).clicked() { self.apply(Action::Child(self.selected.clone())); }
+                                if menu_item(ui, Some('\u{e140}'), "同级主题", Some("Return"), true).clicked() { self.apply(Action::Sibling(self.selected.clone())); }
+                                if menu_item(ui, Some('\u{e140}'), "自由主题", None, true).clicked() { self.apply(Action::Float(0., 155.)); }
+                                menu_sep(ui);
+                                if menu_item(ui, Some('\u{e429}'), "联系线", None, true).clicked() { self.relation(); }
+                                if menu_item(ui, Some('\u{e36d}'), "概要", None, range).clicked() { self.structure("summary"); }
+                                if menu_item(ui, Some('\u{e1ca}'), "外框", None, range).clicked() { self.structure("boundary"); }
+                                if menu_item(ui, Some('\u{e439}'), "专区", None, self.can_begin_zone()).clicked() { self.begin_zone(); }
+                                if menu_item(ui, Some('\u{e182}'), "标签", None, true).clicked() { self.field("标签"); }
+                                if menu_item(ui, Some('\u{e1cf}'), "任务", None, true).clicked() { self.open_task(); }
+                                if menu_item(ui, Some('\u{e132}'), "备注", None, true).clicked() { self.field("备注"); }
+                            });
+                        }
+                    });
+                });
+
+                // Center Zone: Xmind-style centered Mind Map Editing Tools
+                if show_center {
+                    ui.scope_builder(UiBuilder::new().max_rect(center_rect), |ui| {
+                        ui.spacing_mut().item_spacing = vec2(2., 0.);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if tool(ui, '\u{e429}', "", "联系线", self.rel.is_some(), true).clicked() { self.relation(); }
+                            if tool(ui, '\u{e36d}', "", "概要", false, range).clicked() { self.structure("summary"); }
+                            if tool(ui, '\u{e1ca}', "", "外框", false, range).clicked() { self.structure("boundary"); }
+                            if tool(ui, '\u{e439}', "", "专区", self.zone_active(), self.can_begin_zone()).clicked() { self.begin_zone(); }
+                            if tool(ui, '\u{e182}', "", "标签", self.panel == Panel::Notes && self.field == "标签", true).clicked() { self.field("标签"); }
+                            if tool(ui, '\u{e1cf}', "", "任务", self.left == LeftPanel::Task, true).clicked() { self.open_task(); }
+                            let insert = insert_button(ui);
+                            popup(ui, &insert, false, 176., |ui| {
+                                if menu_item(ui, Some('\u{e140}'), "子主题", Some("Tab"), true).clicked() { self.apply(Action::Child(self.selected.clone())); }
+                                if menu_item(ui, Some('\u{e140}'), "同级主题", Some("Return"), true).clicked() { self.apply(Action::Sibling(self.selected.clone())); }
+                                if menu_item(ui, Some('\u{e140}'), "自由主题", None, true).clicked() {
+                                    let n = self.sheet()["rootTopic"]["children"]["detached"].as_array().map_or(0, Vec::len);
+                                    self.apply(Action::Float(0., 155. + n as f32 * 58.));
+                                }
+                                if menu_item(ui, Some('\u{e077}'), "标注", None, true).clicked() { self.apply(Action::AddCallout(self.selected.clone())); }
+                                menu_sep(ui);
+                                if menu_item(ui, Some('\u{e0f0}'), "本地图片…", None, true).clicked() { self.insert_local_image(); }
+                                if menu_item(ui, Some('\u{e130}'), "附件…", None, true).clicked() { self.attach_file(); }
+                                if menu_item(ui, Some('\u{e105}'), "超链接…", None, true).clicked() { self.field("超链接"); }
+                                if menu_item(ui, Some('\u{e164}'), "公式 (LaTeX)…", None, true).clicked() { self.field("公式"); }
+                                if menu_item(ui, Some('\u{e132}'), "备注…", None, true).clicked() { self.field("备注"); }
+                            });
+                        });
+                    });
+                }
+
+                // Right Zone: Export, Markers, Format, Settings
+                let right_start = if show_center { (center_rect.right() + 6.0).min(bar.right() - 140.0) } else { bar.right() - 150.0 };
+                let right_rect = Rect::from_min_max(pos2(right_start, bar.top()), bar.right_bottom());
+                ui.scope_builder(UiBuilder::new().max_rect(right_rect), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(2., 0.);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if tool(ui, '\u{e157}', "", "偏好设置 (⌘,)", false, true).clicked() {
+                            ctx.data_mut(|d| d.insert_temp(Id::new("open-settings"), true));
+                        }
+                        for (panel, glyph, name) in [(Panel::Format, '\u{e435}', "格式"), (Panel::Markers, '\u{e167}', "标记与贴纸")] {
+                            let active = self.panel == panel;
+                            if tool(ui, glyph, "", name, active, true).clicked() {
+                                let close = active && (panel != Panel::Markers || self.marker_tab == 0);
+                                self.panel = if close { Panel::None } else { panel };
+                                if panel == Panel::Markers { self.marker_tab = 0; }
+                            }
+                        }
+                        let export = tool(ui, '\u{e158}', "", "分享与导出", false, true);
+                        popup(ui, &export, false, 210., |ui| {
+                            if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() { self.save(true); }
+                            menu_sep(ui);
+                            for (label, ext) in [
+                                ("导出 PNG 图片…", "png"),
+                                ("导出 SVG 矢量图…", "svg"),
+                                ("导出 PDF…", "pdf"),
+                                ("导出 Markdown (.md)…", "md"),
+                                ("导出 Word (.docx)…", "docx"),
+                                ("导出 Excel (.xlsx)…", "xlsx"),
+                                ("导出 PowerPoint (.pptx)…", "pptx"),
+                                ("导出 OPML…", "opml"),
+                            ] {
+                                if menu_item(ui, Some('\u{e158}'), label, None, true).clicked() { self.export_file(ctx, ext); }
+                            }
+                            menu_sep(ui);
+                            if menu_item(ui, Some('\u{e0a3}'), "复制画布大纲", None, true).clicked() {
+                                let mut rows = Vec::new();
+                                descend(&self.sheet()["rootTopic"], 0, &mut rows);
+                                let outline = rows.into_iter().map(|(depth, _, title)| format!("{}{}", "\t".repeat(depth), title)).collect::<Vec<_>>().join("\n");
+                                ctx.copy_text(outline);
+                            }
                         });
                     });
                 });
-                divider(ui, 14.);
-                if tool(ui, '\u{e140}', "", "新建画布", false, true).clicked() {self.add_sheet();}
-            }));
-        });
-        chrome(ctx, "document-view", Align2::RIGHT_BOTTOM, vec2(-16.,-16.), |ui| {
-            let muted = ChromePalette::of(ui).muted;
-            pill(self.dark_mode).show(ui, |ui| ui.horizontal(|ui| {
-                ui.add_space(6.);
-                let count = topic_count(&self.sheet()["rootTopic"]);
-                let count=format!("主题: {} / {}",self.selection.len(),count);
-                let g=ui.painter().layout_no_wrap(count.clone(),FontId::proportional(12.),muted);
-                let (r,res)=ui.allocate_exact_size(vec2(g.size().x,30.),Sense::hover());
-                paint_centered(ui.painter(),r.center(),g,muted);
-                res.widget_info(||WidgetInfo::labeled(WidgetType::Label,true,&count));
-                divider(ui, 14.);
-                let pct = self.canvas.zoom * 100.;
-                let zoom = caption(ui, &format!("{pct:.0}%"), 48., false, true).on_hover_text("缩放");
-                popup(ui, &zoom, true, 136., |ui| {
-                    for (up,label,sc,enabled) in [(true,"放大","⌘+",pct<500.), (false,"缩小","⌘-",pct>10.)] {
-                        if menu_item(ui, None, label, Some(sc), enabled).clicked() {self.zoom_step(up);}
-                    }
-                    menu_sep(ui);
-                    if menu_item(ui, Some('\u{e256}'), "适应画布", Some("⌘0"), true).clicked(){self.outline=false;self.canvas.fit();}
-                    menu_sep(ui);
-                    for stop in [10,20,50,80,100,120,150,200,300,400,500] {
-                        if menu_check(ui, &format!("{stop}%"), (pct-stop as f32).abs()<0.01).clicked() {
-                            let z = stop as f32/100.;
-                            self.canvas.pan *= z/self.canvas.zoom;
-                            self.canvas.zoom = z;
+            });
+    }
+
+    fn footer(&mut self, ctx: &Context) {
+        let p = ChromePalette::new(self.dark_mode);
+        let width = ctx.screen_rect().width();
+        TopBottomPanel::bottom("editor-statusbar")
+            .exact_height(30.0)
+            .frame(Frame::new().fill(p.bar_bg).inner_margin(Margin::symmetric(10, 0)))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                let bar = ui.max_rect();
+                ui.painter().hline(0.0..=width, bar.top() + 0.5, Stroke::new(1.0_f32, p.line));
+                ui.spacing_mut().item_spacing = vec2(2., 0.);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let cap = (width - 360.).clamp(70., 540.);
+                    ui.allocate_ui_with_layout(vec2(cap, 30.), Layout::left_to_right(Align::Center), |ui| {
+                        ScrollArea::horizontal().id_salt("sheet-tabs").max_width(cap).min_scrolled_width(0.)
+                            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                for i in 0..self.doc.sheets.len() {
+                                    let name = text(&self.doc.sheets[i], "title");
+                                    let name = if name.is_empty() { format!("画布 {}", i + 1) } else { name.to_owned() };
+                                    let active = i == self.index;
+                                    let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), if active { p.acc } else { p.muted });
+                                    job.wrap.max_width = 104.;
+                                    job.wrap.max_rows = 1;
+                                    job.wrap.break_anywhere = true;
+                                    let galley = ui.painter().layout_job(job);
+                                    let (r, tab) = ui.allocate_exact_size(vec2(galley.size().x + 14., 22.), Sense::click());
+                                    if active {
+                                        ui.painter().rect_filled(r, 5., p.tint);
+                                    } else if tab.hovered() {
+                                        ui.painter().rect_filled(r, 5., p.hover_bg);
+                                    }
+                                    paint_centered(ui.painter(), r.center(), galley, if active { p.acc } else { p.muted });
+                                    let tab = tab.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name);
+                                    if tab.clicked() && self.index != i { self.activate_sheet(i); }
+                                    if tab.double_clicked() { self.field("画布名称"); }
+                                    let sheet_count = self.doc.sheets.len();
+                                    tab.context_menu(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(0., 2.);
+                                        ui.set_min_width(156.);
+                                        if menu_item(ui, Some('\u{e132}'), "重命名画布", None, true).clicked() {
+                                            if self.index != i { self.activate_sheet(i); }
+                                            self.field("画布名称");
+                                            ui.close_menu();
+                                        }
+                                        if menu_item(ui, Some('\u{e0a3}'), "复制画布", None, true).clicked() {
+                                            self.duplicate_sheet(i);
+                                            ui.close_menu();
+                                        }
+                                        if menu_item(ui, None, "向左移动", None, i > 0).clicked() {
+                                            self.move_sheet(i, i - 1);
+                                            ui.close_menu();
+                                        }
+                                        if menu_item(ui, None, "向右移动", None, i + 1 < sheet_count).clicked() {
+                                            self.move_sheet(i, i + 1);
+                                            ui.close_menu();
+                                        }
+                                        menu_sep(ui);
+                                        if menu_item_danger(ui, Some('\u{e18d}'), "删除画布", sheet_count > 1).clicked() {
+                                            self.delete_sheet(i);
+                                            ui.close_menu();
+                                        }
+                                    });
+                                    if i == self.index && ui.data(|d| d.get_temp::<usize>(Id::new("last-sheet-tab"))) != Some(i) {
+                                        tab.scroll_to_me(Some(Align::Center));
+                                    }
+                                }
+                                ui.data_mut(|d| d.insert_temp(Id::new("last-sheet-tab"), self.index));
+                            });
+                        });
+                    });
+                    if tool(ui, '\u{e140}', "", "新建画布", false, true).clicked() { self.add_sheet(); }
+
+                    // Right side: Xmind-style Topic Count | Zoom | View Toggles (Map, Outliner, Gantt, Focus, Slide)
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let slides = self.panel == Panel::Slide;
+                        if tool(ui, '\u{e489}', "", "演说预览", slides, true).clicked() {
+                            if slides {
+                                self.panel = Panel::None;
+                            } else {
+                                self.panel = Panel::Slide;
+                                self.outline = false;
+                                self.gantt = false;
+                            }
                         }
+                        if tool(ui, '\u{e256}', "", "专注模式", self.focus, true).clicked() {
+                            self.focus = true;
+                            self.zen_started = Some(std::time::Instant::now());
+                        }
+                        if tool(ui, '\u{e07d}', "", "甘特图", self.gantt, true).clicked() {
+                            self.gantt = true;
+                            self.outline = false;
+                            self.edit = None;
+                            if self.panel == Panel::Slide { self.panel = Panel::None; }
+                        }
+                        if tool(ui, '\u{e10b}', "", "大纲", self.outline, true).clicked() {
+                            self.outline = true;
+                            self.gantt = false;
+                            self.edit = None;
+                            if self.panel == Panel::Slide { self.panel = Panel::None; }
+                        }
+                        if tool(ui, '\u{e379}', "", "导图", !self.outline && !self.gantt && !slides, true).clicked() {
+                            self.outline = false;
+                            self.gantt = false;
+                            if self.panel == Panel::Slide { self.panel = Panel::None; }
+                        }
+                        divider(ui, 12.);
+                        let pct = self.canvas.zoom * 100.;
+                        if ui.add(Button::new(RichText::new("＋").size(12.).color(p.muted)).frame(false)).on_hover_text("放大 (⌘+)").clicked() {
+                            self.zoom_step(true);
+                        }
+                        let zoom = caption(ui, &format!("{pct:.0}%"), 44., false, false).on_hover_text("缩放");
+                        popup(ui, &zoom, true, 136., |ui| {
+                            for (up, label, sc, enabled) in [(true, "放大", "⌘+", pct < 500.), (false, "缩小", "⌘-", pct > 10.)] {
+                                if menu_item(ui, None, label, Some(sc), enabled).clicked() { self.zoom_step(up); }
+                            }
+                            menu_sep(ui);
+                            if menu_item(ui, Some('\u{e256}'), "适应画布", Some("⌘0"), true).clicked() { self.outline = false; self.canvas.fit(); }
+                            menu_sep(ui);
+                            for stop in [10, 20, 50, 80, 100, 120, 150, 200, 300, 400, 500] {
+                                if menu_check(ui, &format!("{stop}%"), (pct - stop as f32).abs() < 0.01).clicked() {
+                                    let z = stop as f32 / 100.;
+                                    self.canvas.pan *= z / self.canvas.zoom;
+                                    self.canvas.zoom = z;
+                                }
+                            }
+                        });
+                        if ui.add(Button::new(RichText::new("－").size(12.).color(p.muted)).frame(false)).on_hover_text("缩小 (⌘-)").clicked() {
+                            self.zoom_step(false);
+                        }
+                        divider(ui, 12.);
+                        let count = topic_count(&self.sheet()["rootTopic"]);
+                        let count_label = format!("主题: {} / {}", self.selection.len(), count);
+                        ui.label(RichText::new(count_label).size(11.5).color(p.muted));
+                    });
+                });
+            });
+    }
+
+    fn inspector(&mut self, ctx: &Context) {
+        let p = ChromePalette::new(self.dark_mode);
+        let w = ctx.screen_rect().width();
+        let both = self.left != LeftPanel::Closed && self.panel != Panel::None;
+        if self.left != LeftPanel::Closed {
+            let min = if both && w < 950. { (w - 495.).clamp(220., 280.) } else { 280. };
+            let max = if both { (w - 495.).clamp(min, 440.) } else { (w - 240.).clamp(min, 440.) };
+            let panel = if self.left == LeftPanel::Search {
+                SidePanel::left("search-navigation").default_width(min).width_range(min..=max).resizable(true)
+            } else {
+                SidePanel::left("task-properties").exact_width(min).resizable(false)
+            };
+            panel.frame(Frame::new().fill(p.sidebar_bg))
+                .show_separator_line(true)
+                .show(ctx, |outer| {
+                    outer.allocate_space(outer.available_size());
+                    let rect = outer.max_rect().shrink2(vec2(12., 10.));
+                    let mut body = outer.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
+                    body.set_clip_rect(rect);
+                    let ui = &mut body;
+                    if self.left == LeftPanel::Search {
+                        self.search_sidebar(ui);
+                    } else {
+                        ui.horizontal(|ui| {
+                            subhead(ui, "任务");
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if tool(ui, '\u{e21b}', "", "关闭任务栏", false, true).clicked() { self.left = LeftPanel::Closed; }
+                            });
+                        });
+                        ui.separator();
+                        ScrollArea::vertical().id_salt("task-scroll").show(ui, |ui| self.task_sidebar(ui));
                     }
                 });
-                divider(ui, 14.);
-                if tool(ui, '\u{e379}', "", "导图", !self.outline && !self.gantt, true).clicked() {self.outline=false;self.gantt=false;}
-                if tool(ui, '\u{e10b}', "", "大纲", self.outline, true).clicked() {self.outline=true;self.gantt=false;self.edit=None;}
-                if tool(ui, '\u{e256}', "", "专注模式", self.focus, true).clicked() {self.focus=true;self.zen_started=Some(std::time::Instant::now());}
-                let slides=self.panel==Panel::Format && self.inspector_tab==2;
-                if tool(ui, '\u{e489}', "", "演示预览", slides, true).clicked() {
-                    self.panel=if slides {Panel::None} else {Panel::Format};self.inspector_tab=2;
-                }
-            }));
-        });
-    }
-    fn inspector(&mut self, ctx: &Context) {
-        // Keep the card inside its allocation: content and card insets must not grow the next frame's resize state.
-        fn contents(ui:&mut Ui, format:bool) -> Ui {
-            let p = ChromePalette::of(ui);
-            let card=ui.max_rect().shrink(8.);
-            let radius = crate::macos_window::sidebar_corner_radius(8.0);
-            ui.painter().rect(card, radius, if format {p.card_format} else {p.card_panel}, Stroke::new(1_f32, p.line), StrokeKind::Inside);
-            let rect=card.shrink2(vec2(12.,if format {8.} else {12.}));
-            let mut body=ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
-            body.set_clip_rect(rect);body
         }
-        let w=ctx.screen_rect().width();
-        let both=self.left!=LeftPanel::Closed && self.panel!=Panel::None;
-        if self.left!=LeftPanel::Closed {
-            let min=if both && w<950. {(w-495.).clamp(255.,394.)} else {394.};
-            let max=if both {(w-495.).clamp(min,579.)} else {(w-240.).clamp(min,579.)};
-            let panel=if self.left==LeftPanel::Search {SidePanel::left("search-navigation").default_width(min).width_range(min..=max).resizable(true)}
-                else {SidePanel::left("task-properties").exact_width(min).resizable(false)};
-            panel.frame(Frame::NONE).show_separator_line(false).show(ctx,|outer| {
-                outer.allocate_space(outer.available_size());let mut body=contents(outer,false);let ui=&mut body;ui.add_space(if cfg!(target_os="macos"){28.}else{6.});
-                if self.left==LeftPanel::Search {self.search_sidebar(ui);} else {
-                    ui.horizontal(|ui|{subhead(ui,"任务");ui.with_layout(Layout::right_to_left(Align::Center),|ui|if tool(ui,'\u{e21b}',"","关闭任务栏",false,true).clicked(){self.left=LeftPanel::Closed;});});
-                    ui.separator();ScrollArea::vertical().id_salt("task-scroll").show(ui,|ui|self.task_sidebar(ui));
-                }
-            });
-        }
-        if self.panel!=Panel::None {
-            SidePanel::right("properties").exact_width(284.).resizable(false).show_separator_line(false).frame(Frame::NONE).show(ctx,|outer|{
-                outer.allocate_space(outer.available_size());let mut body=contents(outer,self.panel==Panel::Format);let ui=&mut body;
-                if self.panel==Panel::Format {self.format_sidebar(ui);return;}
-                let title=match self.panel {Panel::Format=>"格式",Panel::Markers=>"图标",_=>self.field};
-                ui.horizontal(|ui|{subhead(ui,title);ui.with_layout(Layout::right_to_left(Align::Center),|ui|if tool(ui,'\u{e436}',"","关闭右侧栏",false,true).clicked(){self.panel=Panel::None;});});
-                ui.add_space(4.);
-                match self.panel {
-                    Panel::Format=>self.format_sidebar(ui),Panel::Markers=>self.marker_sidebar(ui),
-                    Panel::Notes=>{ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));if ui.button("完成").clicked(){self.apply_field();}},
-                    Panel::None=>(),
-                }
-            });
+        if self.panel != Panel::None {
+            let fill = if self.panel == Panel::Format { p.card_format } else { p.sidebar_bg };
+            SidePanel::right("properties")
+                .exact_width(276.)
+                .resizable(false)
+                .show_separator_line(true)
+                .frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(12, 10)))
+                .show(ctx, |ui| {
+                    if self.panel == Panel::Format {
+                        self.format_sidebar(ui);
+                        return;
+                    }
+                    let title = match self.panel {
+                        Panel::Format => "格式",
+                        Panel::Markers => "图标",
+                        Panel::Slide => "演说",
+                        _ => self.field,
+                    };
+                    ui.horizontal(|ui| {
+                        subhead(ui, title);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if tool(ui, '\u{e436}', "", "关闭右侧栏", false, true).clicked() { self.panel = Panel::None; }
+                        });
+                    });
+                    ui.add_space(4.);
+                    match self.panel {
+                        Panel::Format => self.format_sidebar(ui),
+                        Panel::Markers => self.marker_sidebar(ui),
+                        Panel::Slide => {
+                            ScrollArea::vertical().id_salt("slide-scroll").auto_shrink([false, false]).show(ui, |ui| {
+                                self.slide_sidebar(ui);
+                            });
+                        }
+                        Panel::Notes => {
+                            ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));
+                            if ui.button("完成").clicked() { self.apply_field(); }
+                        }
+                        Panel::None => (),
+                    }
+                });
         }
     }
 }
-impl eframe::App for Editor {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+
+pub(crate) fn set_window_title(ctx: &Context, title: String) {
+    let id = Id::new("last-window-title");
+    let changed = ctx.data(|d| d.get_temp::<String>(id).as_ref() != Some(&title));
+    if changed {
+        ctx.data_mut(|d| {
+            d.insert_temp(id, title.clone());
+            d.insert_temp(Id::new("reposition-traffic-lights"), true);
+        });
+        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        ctx.request_repaint();
+    }
+}
+
+impl Editor {
+    pub(crate) fn update_workspace(&mut self, ctx: &Context, tab_bar: impl FnOnce(&Context)) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             self.load(p);
@@ -847,11 +1006,15 @@ impl eframe::App for Editor {
             .and_then(|p| p.file_stem())
             .and_then(|s| s.to_str())
             .unwrap_or(text(&self.sheet()["rootTopic"], "title"));
-        ctx.send_viewport_cmd(ViewportCommand::Title(format!(
-            "{}{} · {}",
-            title,
-            if self.dirty { " *" } else { "" }, crate::APP_NAME
-        )));
+        set_window_title(
+            ctx,
+            format!(
+                "{}{} · {}",
+                title,
+                if self.dirty { " *" } else { "" },
+                crate::APP_NAME
+            ),
+        );
         if self.pitch.active {
             crate::pitch::show(ctx, &self.doc.sheets[self.index], &mut self.pitch);
             return;
@@ -860,19 +1023,22 @@ impl eframe::App for Editor {
             if cfg!(target_os = "macos") && !ctx.wants_pointer_input() {
                 let drag_top = ctx.input(|i| {
                     i.pointer.primary_pressed()
-                        && i.pointer.interact_pos().is_some_and(|p| p.y < 16.0 && p.x >= 92.0)
+                        && i.pointer.interact_pos().is_some_and(|p| p.y < 44.0 && p.x >= 84.0)
                 });
                 if drag_top {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
             }
-            self.inspector(ctx);
             self.command_bar(ctx);
+            tab_bar(ctx);
             self.footer(ctx);
+            self.inspector(ctx);
         }
+        let mut canvas_rect = ctx.available_rect();
         CentralPanel::default()
             .frame(Frame::new().fill(if self.dark_mode { Color32::from_rgb(24, 26, 30) } else { Color32::WHITE }))
             .show(ctx, |ui| {
+                canvas_rect = ui.max_rect();
                 if self.gantt {
                     if let Some(id) = crate::gantt::show(ui, self.sheet(), &self.selected) {
                         self.pick(id);
@@ -882,35 +1048,41 @@ impl eframe::App for Editor {
                     crate::outliner::show(self, ui);
                 } else {
                     self.show_zone_map(ui);
-                    self.map_legend(ctx,ui.max_rect());
+                    self.map_legend(ctx, ui.max_rect());
                 }
             });
         if self.canvas.highlight_ids.is_some() && !self.focus {
-            Area::new(Id::new("filter-highlight-pill")).anchor(Align2::CENTER_TOP, [0., 98.]).show(ctx, |ui| {
-                pill(self.dark_mode).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("画布筛选高亮中").size(12.));
-                        if ui.small_button("清除").clicked() {
-                            self.filter_highlight = false;
-                            self.canvas.highlight_ids = None;
-                        }
+            Area::new(Id::new("filter-highlight-pill"))
+                .pivot(Align2::CENTER_TOP)
+                .fixed_pos(canvas_rect.center_top() + vec2(0., 44.))
+                .show(ctx, |ui| {
+                    pill(self.dark_mode).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("画布筛选高亮中").size(12.));
+                            if ui.small_button("清除").clicked() {
+                                self.filter_highlight = false;
+                                self.canvas.highlight_ids = None;
+                            }
+                        });
                     });
                 });
-            });
         }
         if self.scope.is_some() && !self.focus {
             let scope_title = self.scoped_sheet().map(|s| text(&s["rootTopic"], "title").to_owned()).unwrap_or_default();
-            Area::new(Id::new("drill-down-banner")).anchor(Align2::CENTER_TOP, [0., 68.]).show(ctx, |ui| {
-                pill(self.dark_mode).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("聚焦分支：{scope_title}")).size(12.));
-                        if ui.small_button("退出聚焦").clicked() {
-                            let sid = self.scope.clone().unwrap_or_default();
-                            self.apply(Action::ToggleScope(sid));
-                        }
+            Area::new(Id::new("drill-down-banner"))
+                .pivot(Align2::CENTER_TOP)
+                .fixed_pos(canvas_rect.center_top() + vec2(0., 10.))
+                .show(ctx, |ui| {
+                    pill(self.dark_mode).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("聚焦分支：{scope_title}")).size(12.));
+                            if ui.small_button("退出聚焦").clicked() {
+                                let sid = self.scope.clone().unwrap_or_default();
+                                self.apply(Action::ToggleScope(sid));
+                            }
+                        });
                     });
                 });
-            });
         }
         if self.focus {
             let start = *self.zen_started.get_or_insert_with(std::time::Instant::now);
@@ -948,7 +1120,7 @@ impl eframe::App for Editor {
         }
         if !self.message.is_empty() {
             Area::new(Id::new("message"))
-                .anchor(Align2::CENTER_BOTTOM, [0., -50.])
+                .anchor(Align2::CENTER_BOTTOM, [0., -38.])
                 .show(ctx, |ui| {
                     Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -967,15 +1139,30 @@ impl eframe::App for Editor {
         self.finish_frame(ctx);
     }
 }
+
+impl eframe::App for Editor {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.update_workspace(ctx, |_| {});
+    }
+}
+
 impl Editor {
-    fn map_legend(&self,ctx:&Context,canvas:Rect) {
-        use crate::editor::marker_sidebar::{legend_entries,paint_document_marker};
-        let items=legend_entries(self.sheet());if items.is_empty(){return;}
+    fn map_legend(&self, ctx: &Context, canvas: Rect) {
+        use crate::editor::marker_sidebar::{legend_entries, paint_document_marker};
+        let items = legend_entries(self.sheet());
+        if items.is_empty() { return; }
         Area::new(Id::new("map-marker-legend")).movable(false).pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(canvas.left_bottom()+vec2(14.,-60.)).show(ctx,|ui| {
-                Frame::popup(ui.style()).show(ui,|ui|{
-                    ui.strong("图例");ScrollArea::vertical().max_height((canvas.height()*0.3).min(230.)).show(ui,|ui|{
-                        for (id,name) in items {ui.horizontal(|ui|{let (r,_)=ui.allocate_exact_size(vec2(16.,16.),Sense::hover());paint_document_marker(ui.painter(),r,id,self.sheet(),&self.doc);ui.label(name);});}
+            .fixed_pos(canvas.left_bottom() + vec2(14., -14.)).show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.strong("图例");
+                    ScrollArea::vertical().max_height((canvas.height() * 0.3).min(230.)).show(ui, |ui| {
+                        for (id, name) in items {
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+                                paint_document_marker(ui.painter(), r, id, self.sheet(), &self.doc);
+                                ui.label(name);
+                            });
+                        }
                     });
                 });
             });

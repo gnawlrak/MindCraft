@@ -81,6 +81,14 @@ pub fn collect_rows(sheet: &Value) -> Vec<GanttRow> {
     rows
 }
 
+pub(crate) fn format_gantt_day(unix_day: i64) -> String {
+    if let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(unix_day * DAY_MS / 1000) {
+        format!("{:02}/{:02}", dt.month() as u8, dt.day())
+    } else {
+        format!("D{unix_day}")
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, sheet: &Value, selected: &str) -> Option<String> {
     let rows = collect_rows(sheet);
     if rows.is_empty() {
@@ -93,17 +101,17 @@ pub fn show(ui: &mut egui::Ui, sheet: &Value, selected: &str) -> Option<String> 
     let min_day = rows.iter().map(|r| r.start_ms.div_euclid(DAY_MS)).min().unwrap_or(0);
     let max_day = rows.iter().map(|r| r.end_ms.div_euclid(DAY_MS)).max().unwrap_or(min_day + 7).max(min_day + 7);
     let total_days = (max_day - min_day + 2).clamp(7, 365) as f32;
-    let day_w = 28.0_f32;
+    let day_w = 42.0_f32;
     let row_h = 30.0_f32;
     let left_w = 240.0_f32;
     let mut picked = None;
 
     ScrollArea::both().show(ui, |ui| {
-        ui.add_space(48.0);
+        ui.add_space(12.0);
         let timeline_w = total_days * day_w;
         let total_w = (left_w + timeline_w).max(ui.available_width());
         let header_h = 28.0;
-        let total_h = header_h + rows.len() as f32 * row_h + 48.0;
+        let total_h = header_h + rows.len() as f32 * row_h + 24.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::hover());
         let p = ui.painter_at(rect);
 
@@ -113,7 +121,7 @@ pub fn show(ui: &mut egui::Ui, sheet: &Value, selected: &str) -> Option<String> 
         for d in 0..(total_days as i64) {
             let x = rect.left() + left_w + d as f32 * day_w;
             p.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(0.5_f32, ui.visuals().widgets.noninteractive.bg_stroke.color));
-            p.text(Pos2::new(x + 4.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, format!("D{}", d + 1), FontId::proportional(10.5), ui.visuals().weak_text_color());
+            p.text(Pos2::new(x + 4.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, format_gantt_day(min_day + d), FontId::proportional(10.5), ui.visuals().weak_text_color());
         }
 
         for (idx, row) in rows.iter().enumerate() {
@@ -144,7 +152,11 @@ pub fn show(ui: &mut egui::Ui, sheet: &Value, selected: &str) -> Option<String> 
                 Pos2::new(rect.left() + left_w + start_off * day_w + 2.0, y + 6.0),
                 Vec2::new((span_days * day_w - 4.0).max(8.0), row_h - 12.0),
             );
-            let bar_color = if row.rolled_up { Color32::from_rgb(106, 125, 165) } else { Color32::from_rgb(46, 134, 222) };
+            let bar_color = if row.rolled_up {
+                Color32::from_rgb(120, 128, 144)
+            } else {
+                crate::interface::ChromePalette::of(ui).acc
+            };
             p.rect_filled(bar, 4.0, bar_color.gamma_multiply(0.28));
             let prog_w = bar.width() * row.progress as f32;
             if prog_w > 0.5 {
@@ -182,5 +194,17 @@ mod tests {
         assert!((rows[0].progress - 0.75).abs() < 0.01);
         assert_eq!(rows[1].id, "p1");
         assert!(rows[1].rolled_up);
+    }
+
+    #[test]
+    fn formats_real_calendar_dates_for_gantt_axis() {
+        let day = time::Date::from_calendar_date(2026, time::Month::November, 29)
+            .unwrap()
+            .midnight()
+            .assume_utc()
+            .unix_timestamp()
+            / 86_400;
+        assert_eq!(format_gantt_day(day), "11/29");
+        assert_eq!(format_gantt_day(day + 2), "12/01");
     }
 }

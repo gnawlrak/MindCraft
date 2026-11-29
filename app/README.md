@@ -10,14 +10,14 @@
 
 <p align="center">
   <a href="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/gnawlrak/MindCraft/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/gnawlrak/MindCraft?style=flat-square&color=5c2de2"></a>
+  <a href="https://github.com/gnawlrak/MindCraft/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/gnawlrak/MindCraft?style=flat-square&color=d9464e"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2b68bf?style=flat-square">
   <img alt="Stack" src="https://img.shields.io/badge/Built%20with-Rust%20%C2%B7%20egui%20%C2%B7%20wgpu-1f2328?style=flat-square">
   <a href="../LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-16816e?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/gnawlrak/MindCraft/releases/latest"><img alt="下载 macOS 版本" src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20DMG-5c2de2?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/gnawlrak/MindCraft/releases/latest"><img alt="下载 macOS 版本" src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20DMG-d9464e?style=for-the-badge&logo=apple&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 
 <p align="center">
   <img alt="MindCraft 编辑器主界面" src="../docs/images/hero-editor.png" width="900"><br>
-  <sub>MindCraft 编辑器 —— 悬浮胶囊工具栏、实时画布渲染与三标签页格式检查器</sub>
+  <sub>MindCraft v0.2.0 编辑器 —— 44pt 统一顶栏、30pt 停靠状态栏、实时画布渲染与双标签页格式检查器</sub>
 </p>
 
 ---
@@ -43,11 +43,11 @@
 
 - **专业布局与模板中心**：支持思维导图、逻辑图、组织架构图、树形图、鱼骨图、时间轴、二维矩阵、树形表格共 **14 种结构**（支持逐分支独立切换 `structureClass`）；内置 **18 套日常高频模板**（工作 / 分析 / 学习 / 组织 / 生活），支持分类筛选、搜索、收藏与实时缩略图预览。
 - **丰富对象与画布交互**：支持框选多选、成组拖放、多行/Markdown 粘贴转子树、Callout 标注、本地图片、超链接与 `xmind:#id` 内部跳转、附件、LaTeX 公式、外框/概要、联系线控制点、专区、格式刷、渐细分支与手绘风格。
-- **多视图与演说**：内置交互式大纲视图、甘特图视图（父任务进度自动汇总）、全屏演说模式（Pitch Mode）与专注模式计时/字数 HUD。
+- **多视图与演说**：内置交互式大纲视图、甘特图视图（支持真实日期 `MM/DD` 刻度与父任务进度自动汇总）、独立演说侧栏与全屏演说模式（Pitch Mode）、专注模式计时/字数 HUD。
 - **纯本地导入与多格式导出**：
   - 导入：现代 `.xmind`、传统 `content.xml`、Markdown、OPML、FreeMind `.mm`。
   - 导出：`.xmind`（Deflate ZIP 压缩并自动写入真实 `Thumbnails/thumbnail.png`）、PNG（1x/2x/3x 与透明背景开关）、SVG、PDF、Markdown、OPML、Word (`.docx`)、Excel (`.xlsx`)、PowerPoint (`.pptx`)。
-- **原生 macOS 体验**：多标签工作区（`⌘T` / `⌘W` / `⌘1~9`）、悬浮式 5 标签偏好设置弹窗（`⌘,`）、访达双击 `.xmind` 直接打开（`kAEOpenDocuments`）、定时自动保存与异常退出恢复。
+- **原生 macOS 体验**：`44pt` 统一顶栏（红绿灯等距居中 + 撤销/重做外露）、多标签工作区（`⌘T` / `⌘W` / `⌘1~9`）、macOS 左侧栏风格设置弹窗（`⌘,`）、全高首页双栏工作台、访达双击 `.xmind` 直接打开（`kAEOpenDocuments`）、系统符号字体回退（`⇧`/`⌥`/`⌘`）、定时自动保存与异常退出恢复。
 
 ---
 
@@ -68,7 +68,7 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.1.0-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
+前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.2.0-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
 
 > [!TIP]
 > **未签名 / 自签名提示**：由于当前版本未使用 Apple Developer ID 证书公证，首次打开若遇到 macOS「无法验证开发者」提示，在终端执行一次以下命令即可正常打开：
@@ -105,7 +105,7 @@
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# 运行全部 121 项单元测试
+# 运行全部 123 项单元测试
 cargo test --locked
 
 # 运行 Release 版本

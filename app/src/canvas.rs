@@ -164,7 +164,7 @@ impl<'a> TopicImage<'a> {
         (Rect::from_center_size(c,size),content)
     }
 }
-const FOCUS: Color = Color::from_rgb(39, 117, 225);
+const FOCUS: Color = Color::from_rgb(217, 70, 78);
 pub(crate) const PALETTES: [[u32; 4]; 4] = [
     [0x2169bf, 0x16816e, 0xc55237, 0x8056bc],
     [0x467988, 0x7c7961, 0x526e83, 0x956779],
@@ -1186,7 +1186,7 @@ impl Canvas {
         });
         if let Some((a, b)) = self.marquee {
             let r = Rect::from_two_pos(a, b);
-            p.rect(r, 2., Color::from_rgba_unmultiplied(46, 189, 255, 28), Stroke::new(1.2_f32, rgb(0x2ebdff)), egui::StrokeKind::Inside);
+            p.rect(r, 2., Color::from_rgba_unmultiplied(217, 70, 78, 28), Stroke::new(1.2_f32, FOCUS), egui::StrokeKind::Inside);
         }
         if response.drag_stopped() || !ui.input(|i|i.pointer.any_down()) {self.drag=None;self.panning=false;self.marquee=None;self.rel_grab=None;}
         if !ui.input(|i|i.pointer.any_down()) {self.drag_cancelled=false;self.summary_grab=None;}
@@ -1215,11 +1215,11 @@ impl Canvas {
             rel.paint(&p, view, paper);
             if self.selected_rel.as_deref() == Some(rel.id) {
                 let spts = rel.points.map(|pt| view.screen(pt));
-                let handle_stroke = Stroke::new(1_f32, rgb(0x2ebdff));
+                let handle_stroke = Stroke::new(1_f32, FOCUS);
                 p.line_segment([spts[0], spts[1]], handle_stroke);
                 p.line_segment([spts[3], spts[2]], handle_stroke);
                 for cp in [spts[1], spts[2]] {
-                    p.circle(cp, 5. * view.z.max(1.), Color::WHITE, Stroke::new(1.5_f32, rgb(0x2ebdff)));
+                    p.circle(cp, 5. * view.z.max(1.), Color::WHITE, Stroke::new(1.5_f32, FOCUS));
                 }
             }
         }
@@ -1232,7 +1232,7 @@ impl Canvas {
             draw_topic(&p, n, view, selected_ids.iter().any(|id| id == n.id()), target==Some(i)||asset_target==Some(i), near, editing, tex, Some((sheet,doc)), dimmed, dark_paper);
         }
         let unit=view.z.max(1.);
-        let cyan=Color::from_rgb(46,189,255);
+        let cyan=FOCUS;
         for r in summary_outlines {
             p.rect_stroke(r,2.*unit,Stroke::new(2.*unit,cyan),egui::StrokeKind::Middle);
             for pos in [r.center_top(),r.center_bottom()] {
@@ -1309,7 +1309,7 @@ impl Canvas {
                     let v = child.visuals_mut();
                     v.extreme_bg_color = edit_bg;
                     v.override_text_color = Some(edit_fg);
-                    v.widgets.active.bg_stroke = Stroke::new(1.5_f32, rgb(0x2ebdff));
+                    v.widgets.active.bg_stroke = Stroke::new(1.5_f32, FOCUS);
                 }
                 let editor = egui::TextEdit::multiline(buffer).id(id).desired_rows(1).lock_focus(true)
                     .background_color(edit_bg).text_color(edit_fg)
@@ -1560,7 +1560,7 @@ fn draw_topic(p:&Painter,n:&Node<'_>,v:View,selected:bool,drop:bool,near:bool,ed
     let r=v.rect(n.rect); let z=v.z;
     let radius=(if n.classic {8.} else if n.depth==0 {9.} else {6.})*z;
     if selected || drop || near {
-        let c=if drop {rgb(0x09866a)} else if selected && n.classic {rgb(0x2ebdff)} else if selected {FOCUS} else {tint(n.accent,0.5)};
+        let c=if drop {rgb(0x09866a)} else if selected {FOCUS} else {tint(n.accent,0.5)};
         p.rect_stroke(r.expand(if drop {4.} else {2.}),if n.classic {4.*z} else {radius+2.},Stroke::new(if drop {2.5_f32} else if n.classic {2.} else {1.4},c),egui::StrokeKind::Outside);
     }
     topic_body(p,n,r,radius,z);

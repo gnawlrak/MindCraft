@@ -81,9 +81,9 @@ impl Editor {
     pub(crate) fn format_sidebar(&mut self, ui: &mut egui::Ui) {
         inspector_skin(ui);
         ui.spacing_mut().item_spacing = egui::vec2(8.,8.);
-        let order=[1,2,0];
-        let i=order.iter().position(|&n|n==self.inspector_tab).unwrap_or(0);
-        self.inspector_tab=order[inspector_tabs(ui,i)];
+        let order = [1, 0];
+        let i = order.iter().position(|&n| n == self.inspector_tab).unwrap_or(0);
+        self.inspector_tab = order[inspector_tabs(ui, i)];
         egui::ScrollArea::vertical()
             .id_salt(("format-scroll", self.inspector_tab))
             .auto_shrink([false, false])
@@ -93,8 +93,6 @@ impl Editor {
                 ui.set_width(ui.available_width().min(228.));
                 if self.inspector_tab == 1 {
                     self.topic_inspector(ui);
-                } else if self.inspector_tab==2 {
-                    self.slide_sidebar(ui);
                 } else {
                     self.map_style_controls(ui);
                 }

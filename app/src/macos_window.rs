@@ -64,7 +64,7 @@ pub fn decode_file_url(url: &str) -> Option<PathBuf> {
 
 pub const TRAFFIC_LIGHT_X0: f64 = 20.0;
 pub const TRAFFIC_LIGHT_DX: f64 = 20.0;
-pub const TRAFFIC_LIGHT_CENTER_Y: f64 = 26.0;
+pub const TRAFFIC_LIGHT_CENTER_Y: f64 = 22.0;
 pub const TITLEBAR_H: f64 = 44.0;
 #[allow(dead_code)]
 pub const TITLEBAR_W: f64 = 92.0;
@@ -390,28 +390,44 @@ pub fn position_traffic_lights() {
             } else {
                 (theme_rect.size.height - TITLEBAR_H).max(0.0)
             };
-            msg_set_rect(
-                titlebar_container,
-                sel_set_frame,
-                NSRect {
-                    origin: NSPoint { x: 0.0, y: container_y },
-                    size: NSSize { width: TITLEBAR_W, height: TITLEBAR_H },
-                },
-            );
-            msg_set_rect(
-                titlebar_view,
-                sel_set_frame,
-                NSRect {
-                    origin: NSPoint { x: 0.0, y: 0.0 },
-                    size: NSSize { width: TITLEBAR_W, height: TITLEBAR_H },
-                },
-            );
+            let cur_container = msg_rect(titlebar_container, sel_frame);
+            if (cur_container.origin.x - 0.0).abs() > 0.25
+                || (cur_container.origin.y - container_y).abs() > 0.25
+                || (cur_container.size.width - TITLEBAR_W).abs() > 0.25
+                || (cur_container.size.height - TITLEBAR_H).abs() > 0.25
+            {
+                msg_set_rect(
+                    titlebar_container,
+                    sel_set_frame,
+                    NSRect {
+                        origin: NSPoint { x: 0.0, y: container_y },
+                        size: NSSize { width: TITLEBAR_W, height: TITLEBAR_H },
+                    },
+                );
+            }
+            let cur_tb = msg_rect(titlebar_view, sel_frame);
+            if (cur_tb.origin.x - 0.0).abs() > 0.25
+                || (cur_tb.origin.y - 0.0).abs() > 0.25
+                || (cur_tb.size.width - TITLEBAR_W).abs() > 0.25
+                || (cur_tb.size.height - TITLEBAR_H).abs() > 0.25
+            {
+                msg_set_rect(
+                    titlebar_view,
+                    sel_set_frame,
+                    NSRect {
+                        origin: NSPoint { x: 0.0, y: 0.0 },
+                        size: NSSize { width: TITLEBAR_W, height: TITLEBAR_H },
+                    },
+                );
+            }
             let tb_flipped = msg_bool(titlebar_view, sel_is_flipped);
             for (i, btn) in [close, mini, zoom].into_iter().enumerate() {
                 let b_rect = msg_rect(btn, sel_frame);
                 let x = TRAFFIC_LIGHT_X0 + (i as f64) * TRAFFIC_LIGHT_DX;
                 let y = button_origin_y(TITLEBAR_H, b_rect.size.height, tb_flipped);
-                msg_set_point(btn, sel_set_origin, NSPoint { x, y });
+                if (b_rect.origin.x - x).abs() > 0.25 || (b_rect.origin.y - y).abs() > 0.25 {
+                    msg_set_point(btn, sel_set_origin, NSPoint { x, y });
+                }
             }
         }
     }
@@ -640,18 +656,18 @@ mod tests {
 
     #[test]
     fn traffic_lights_sit_inside_homepage_sidebar_and_clear_editor_nav() {
-        // Flipped and non-flipped button origins center on TRAFFIC_LIGHT_CENTER_Y = 26.0
-        assert!((button_origin_y(TITLEBAR_H, 14.0, true) - 19.0).abs() < 1e-6);
-        assert!((button_origin_y(TITLEBAR_H, 14.0, false) - 11.0).abs() < 1e-6);
+        // Flipped and non-flipped button origins center on TRAFFIC_LIGHT_CENTER_Y = 22.0
+        assert!((button_origin_y(TITLEBAR_H, 14.0, true) - 15.0).abs() < 1e-6);
+        assert!((button_origin_y(TITLEBAR_H, 14.0, false) - 15.0).abs() < 1e-6);
 
-        // Homepage sidebar spans x = 8..228, y = 8..760 with inset 8pt from window edge
+        // Homepage sidebar & Editor 44pt toolbar reserve 84pt left inset for traffic lights
         let last_btn_right = TRAFFIC_LIGHT_X0 + 2.0 * TRAFFIC_LIGHT_DX + 14.0;
         let btn_top = TRAFFIC_LIGHT_CENTER_Y - 7.0;
         let btn_bottom = TRAFFIC_LIGHT_CENTER_Y + 7.0;
         assert!(TRAFFIC_LIGHT_X0 >= 18.0 && last_btn_right <= 80.0);
-        assert!(btn_top >= 18.0 && btn_bottom <= 40.0);
-        // Editor document-nav starts at x = 8 + 80 = 88
-        assert!(last_btn_right + 10.0 <= 88.0);
+        assert!(btn_top >= 14.0 && btn_bottom <= 30.0);
+        // Editor toolbar controls start at x >= 84
+        assert!(last_btn_right + 10.0 <= 84.0);
     }
 
     #[test]
