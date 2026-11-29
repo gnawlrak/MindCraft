@@ -1,0 +1,615 @@
+use crate::settings::{self, AppSettings};
+use crate::templates::{self, Category};
+use eframe::egui::{self, *};
+use serde_json::{json, Value};
+use std::{collections::{BTreeSet, HashMap}, env, fs, io::{self, Cursor, Read, Write}, path::{Path, PathBuf}, sync::mpsc};
+
+const MAX_FILES: usize = 48;
+
+#[derive(Clone, Copy)]
+pub(crate) struct LibraryPalette {
+    pub bg: Color32,
+    pub side: Color32,
+    pub side_border: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub nav_text: Color32,
+    pub selected: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub line: Color32,
+    pub new_card: Color32,
+    pub new_plus: Color32,
+    pub card_bg: Color32,
+    pub card_border: Color32,
+    pub search_bg: Color32,
+}
+
+impl LibraryPalette {
+    pub fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                bg: Color32::from_rgb(30, 32, 38),
+                side: Color32::from_rgb(24, 26, 31),
+                side_border: Color32::from_rgb(48, 52, 60),
+                text: Color32::from_rgb(246, 248, 252),
+                muted: Color32::from_rgb(176, 184, 198),
+                nav_text: Color32::from_rgb(230, 234, 240),
+                selected: Color32::from_rgb(48, 52, 60),
+                accent: Color32::from_rgb(106, 0, 250),
+                accent_hover: Color32::from_rgb(126, 38, 255),
+                line: Color32::from_rgb(46, 49, 56),
+                new_card: Color32::from_rgb(24, 26, 29),
+                new_plus: Color32::from_gray(200),
+                card_bg: Color32::WHITE,
+                card_border: Color32::from_rgb(64, 68, 78),
+                search_bg: Color32::from_rgb(44, 47, 54),
+            }
+        } else {
+            Self {
+                bg: Color32::from_rgb(246, 247, 250),
+                side: Color32::WHITE,
+                side_border: Color32::from_rgb(228, 231, 236),
+                text: Color32::from_rgb(30, 34, 42),
+                muted: Color32::from_rgb(108, 114, 126),
+                nav_text: Color32::from_rgb(56, 62, 74),
+                selected: Color32::from_rgb(236, 240, 247),
+                accent: Color32::from_rgb(92, 45, 226),
+                accent_hover: Color32::from_rgb(112, 68, 242),
+                line: Color32::from_rgb(232, 234, 238),
+                new_card: Color32::from_rgb(240, 242, 246),
+                new_plus: Color32::from_rgb(96, 104, 118),
+                card_bg: Color32::WHITE,
+                card_border: Color32::from_rgb(218, 222, 230),
+                search_bg: Color32::WHITE,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+enum Page { Recent, All, Stars, Examples, Removed }
+impl Page {
+    fn title(self) -> &'static str { match self {
+        Self::Recent=>"最近", Self::All=>"所有导图", Self::Stars=>"收藏", Self::Examples=>"模板中心",
+        Self::Removed=>"已移除",
+    }}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice { New, Open, Path(PathBuf), Demo, Template(String), Resume, Settings }
+
+#[derive(Clone)]
+struct Entry { path: PathBuf, favorite: bool, removed: bool }
+
+pub struct Library {
+    entries: Vec<Entry>,
+    store: Option<PathBuf>,
+    page: Page,
+    demo_star: bool,
+    starred_templates: BTreeSet<String>,
+    template_cat: Category,
+    expanded: bool,
+    pub settings: AppSettings,
+    selected: Option<Choice>,
+    searching: bool,
+    focus_search: bool,
+    query: String,
+    warning: Option<&'static str>,
+    previews: HashMap<PathBuf, Option<TextureHandle>>,
+    pending: Option<(PathBuf, mpsc::Receiver<Option<ColorImage>>)>,
+}
+
+fn store_path() -> Option<PathBuf> {
+    let home = || env::var_os("HOME").map(PathBuf::from);
+    let dir = if cfg!(target_os="macos") { home()?.join("Library/Application Support") }
+        else if cfg!(windows) { PathBuf::from(env::var_os("LOCALAPPDATA")?) }
+        else { env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home().map(|p| p.join(".local/share")))? };
+    Some(dir.join("Branchbook/library.json"))
+}
+
+impl Default for Library { fn default() -> Self { Self::load(store_path()) } }
+
+impl Library {
+    fn load(store: Option<PathBuf>) -> Self {
+        let saved = store.as_ref().and_then(|p| fs::File::open(p).ok()).and_then(|f| {
+            if f.metadata().ok()?.len() > 256 * 1024 { return None; }
+            serde_json::from_reader::<_, Value>(f.take(256 * 1024)).ok()
+        }).unwrap_or_default();
+        let mut entries = Vec::<Entry>::new();
+        if let Some(items) = saved["files"].as_array() {
+            for item in items.iter().take(MAX_FILES) {
+                let Some(path) = item["path"].as_str().map(PathBuf::from) else { continue; };
+                if path.is_absolute() && !entries.iter().any(|e| e.path == path) {
+                    entries.push(Entry { path, favorite: item["favorite"].as_bool() == Some(true), removed:item["removed"].as_bool()==Some(true) });
+                }
+            }
+        }
+        let starred_templates = saved["favoriteTemplates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        Self {
+            entries,
+            store,
+            demo_star: saved["demoFavorite"].as_bool() == Some(true),
+            starred_templates,
+            template_cat: Category::All,
+            page: Page::Recent,
+            expanded: true,
+            settings: AppSettings::from_json(&saved),
+            selected: None,
+            searching: false,
+            focus_search: false,
+            query: String::new(),
+            warning: None,
+            previews: HashMap::new(),
+            pending: None,
+        }
+    }
+
+    pub fn warning(&self) -> Option<&'static str> {
+        self.warning
+    }
+
+    pub fn open_templates(&mut self) {
+        self.navigate(Page::Examples);
+    }
+
+    pub fn persist(&mut self) {
+        let result = (|| -> io::Result<()> {
+            let path = self.store.as_ref().ok_or(io::ErrorKind::NotFound)?;
+            fs::create_dir_all(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+            let mut opts = fs::OpenOptions::new(); opts.write(true).create(true).truncate(true);
+            #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
+            let files: Vec<_> = self.entries.iter().map(|e| json!({"path": e.path, "favorite": e.favorite,"removed":e.removed})).collect();
+            let fav_tpls: Vec<_> = self.starred_templates.iter().cloned().collect();
+            let mut f = opts.open(&tmp)?;
+            f.write_all(&serde_json::to_vec(&json!({
+                "version": 1,
+                "demoFavorite": self.demo_star,
+                "favoriteTemplates": fav_tpls,
+                "showPreviews": self.settings.show_previews,
+                "settings": self.settings.to_json(),
+                "files": files
+            }))?)?;
+            drop(f); fs::rename(tmp, path)
+        })();
+        self.warning = result.err().map(|_| "无法保存本地资料库");
+    }
+
+    /// Call after a successful open or save, with the actual local document path.
+    pub fn remember(&mut self, path: &Path) {
+        let Ok(path) = path.canonicalize() else { return; };
+        if !path.is_file() || path.to_str().is_none() { return; }
+        let old = self.entries.iter().position(|e| e.path == path).map(|i| self.entries.remove(i));
+        self.previews.remove(&path);
+        if self.pending.as_ref().is_some_and(|(p,_)| p == &path) { self.pending = None; }
+        if self.entries.len() >= MAX_FILES {
+            let i = self.entries.iter().rposition(|e| e.removed).or_else(||self.entries.iter().rposition(|e| !e.favorite)).unwrap_or(MAX_FILES - 1);
+            self.previews.remove(&self.entries.remove(i).path);
+        }
+        self.entries.insert(0, Entry { path, favorite: old.is_some_and(|e| e.favorite), removed:false }); self.persist();
+    }
+
+    fn preview(&mut self, ctx: &Context, path: &Path) -> Option<&TextureHandle> {
+        if !self.previews.contains_key(path) && self.pending.is_none() {
+            let (send, recv) = mpsc::channel(); let p = path.to_owned(); let ctx = ctx.clone();
+            self.pending = Some((p.clone(), recv));
+            std::thread::spawn(move || { let _ = send.send(read_thumbnail(&p)); ctx.request_repaint(); });
+        }
+        self.previews.get(path)?.as_ref()
+    }
+
+    fn collect_preview(&mut self, ctx: &Context) {
+        let Some((_, rx)) = &self.pending else { return; };
+        let image = match rx.try_recv() { Ok(i) => i, Err(mpsc::TryRecvError::Empty) => return, Err(_) => None };
+        let (p, _) = self.pending.take().unwrap();
+        self.previews.insert(p, image.map(|i| ctx.load_texture("library thumbnail", i, TextureOptions::LINEAR)));
+    }
+
+    fn navigate(&mut self, page:Page) {
+        self.page=page; self.query.clear(); self.searching=false; self.focus_search=false;self.selected=None;
+    }
+
+    fn cards(&self)->Vec<(Choice,String,bool)> {
+        let q=self.query.trim().to_lowercase(); let mut cards=Vec::new();
+        if !matches!(self.page,Page::Examples) {
+            for e in &self.entries {
+                if e.removed!=(self.page==Page::Removed) || (self.page==Page::Stars && !e.favorite){continue;}
+                let name=e.path.file_stem().unwrap_or_default().to_string_lossy();
+                if name.to_lowercase().contains(&q){cards.push((Choice::Path(e.path.clone()),name.into_owned(),e.favorite));}
+            }
+        }
+        let show_demo = !matches!(self.page,Page::Removed)
+            && (self.page!=Page::Stars || self.demo_star)
+            && (self.page!=Page::Examples || self.template_cat == Category::All)
+            && "城市漫步".contains(&q);
+        if show_demo {
+            cards.push((Choice::Demo,"城市漫步".into(),self.demo_star));
+        }
+        if matches!(self.page, Page::Examples | Page::Stars) {
+            for t in templates::ALL {
+                let fav = self.starred_templates.contains(t.id);
+                if self.page == Page::Stars && !fav { continue; }
+                if self.page == Page::Examples && self.template_cat != Category::All && t.category != self.template_cat { continue; }
+                let matches_q = q.is_empty()
+                    || t.name.to_lowercase().contains(&q)
+                    || t.structure_label.to_lowercase().contains(&q)
+                    || t.category.label().to_lowercase().contains(&q)
+                    || t.keywords.to_lowercase().contains(&q);
+                if matches_q {
+                    cards.push((Choice::Template(t.id.to_owned()), t.name.to_owned(), fav));
+                }
+            }
+        }
+        if self.page==Page::All {cards.sort_by_cached_key(|(_,name,_)|name.to_lowercase());}
+        if matches!(self.page,Page::Recent|Page::All) && (q.is_empty() || !cards.is_empty()) {cards.insert(0,(Choice::New,"新建导图".into(),false));}
+        cards
+    }
+
+    fn toggle_star(&mut self, action:&Choice){
+        match action {
+            Choice::Path(p)=>if let Some(e)=self.entries.iter_mut().find(|e| &e.path==p){e.favorite=!e.favorite},
+            Choice::Demo=>self.demo_star=!self.demo_star,
+            Choice::Template(id) => {
+                if !self.starred_templates.remove(id) {
+                    self.starred_templates.insert(id.clone());
+                }
+            }
+            _=>return,
+        }
+        self.persist();
+    }
+    fn set_removed(&mut self, action:&Choice, removed:bool){
+        if let Choice::Path(p)=action {if let Some(e)=self.entries.iter_mut().find(|e| &e.path==p){e.removed=removed;self.persist();}}
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui, side: Rect, can_resume: bool, pal: LibraryPalette) -> Option<Choice> {
+        let mut choice = None;
+        let radius = crate::macos_window::sidebar_corner_radius(8.0);
+        let shadow = epaint::Shadow { offset: [3, 2], blur: 14, spread: 0, color: Color32::from_black_alpha(28) };
+        ui.painter().add(shadow.as_shape(side, radius.round() as u8));
+        ui.painter().rect(side, radius, pal.side, Stroke::new(1_f32, pal.side_border), StrokeKind::Inside);
+        let left = side.left() + 12.;
+        let width = side.width() - 24.;
+        let footer = side.bottom() - 44.;
+        let resume = footer - 36.;
+        let scroll = Rect::from_min_max(side.min + vec2(12., 4.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 4.));
+        ui.scope_builder(UiBuilder::new().max_rect(scroll), |ui| {
+            ScrollArea::vertical().id_salt("library-navigation").show(ui, |ui| {
+                let (content, _) = ui.allocate_exact_size(vec2(width, if self.expanded { 436. } else { 400. }), Sense::hover());
+                let row = |y: f32| Rect::from_min_size(content.min + vec2(0., y), vec2(width, 32.));
+                let badge = content.min + vec2(24., 64.);
+                ui.painter().circle_stroke(badge, 15., Stroke::new(1_f32, pal.muted));
+                glyph(ui, badge, '\u{e128}', 17., pal.text);
+                text_left(ui, badge + vec2(25., 0.), crate::APP_NAME, 13., pal.text, true);
+                if nav(ui, row(100.), "新建导图", '\u{e140}', false, true, pal) { choice = Some(Choice::New); }
+                if nav(ui, row(144.), Page::Recent.title(), '\u{e24f}', self.page == Page::Recent, false, pal) { self.navigate(Page::Recent); }
+                if nav(ui, row(180.), "打开本地文件", '\u{e0cd}', false, false, pal) { choice = Some(Choice::Open); }
+                ui.painter().hline(content.x_range(), content.top() + 224., Stroke::new(1_f32, pal.line));
+                let group = row(237.);
+                if nav(ui, group, "我的导图", '\u{e045}', false, false, pal) { self.expanded = !self.expanded; }
+                glyph(ui, group.right_center() - vec2(15., 0.), if self.expanded { '\u{e071}' } else { '\u{e073}' }, 12., pal.muted);
+                if self.expanded && nav(ui, row(273.), Page::All.title(), '\u{e0f8}', self.page == Page::All, false, pal) { self.navigate(Page::All); }
+                let shift = if self.expanded { 0. } else { 36. };
+                ui.painter().hline(content.x_range(), content.top() + 317. - shift, Stroke::new(1_f32, pal.line));
+                for (page, y, icon) in [(Page::Stars, 330., '\u{e179}'), (Page::Examples, 366., '\u{e063}'), (Page::Removed, 402., '\u{e18d}')] {
+                    if nav(ui, row(y - shift), page.title(), icon, self.page == page, false, pal) { self.navigate(page); }
+                }
+            });
+        });
+        let row = |y| Rect::from_min_size(pos2(left, y), vec2(width, 32.));
+        if can_resume && nav(ui, row(resume), "返回编辑器", '\u{e04c}', false, false, pal) { choice = Some(Choice::Resume); }
+        if nav(ui, row(footer), "设置", '\u{e157}', false, false, pal) { choice = Some(Choice::Settings); }
+        choice
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, can_resume: bool) -> Option<Choice> {
+        self.collect_preview(ctx);
+        let dark = settings::resolve_dark(self.settings.theme, ctx);
+        let pal = LibraryPalette::new(dark);
+        let mut choice = None;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) { self.searching = true; self.focus_search = true; }
+        if self.searching && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.searching = false; self.query.clear(); }
+        CentralPanel::default().frame(Frame::new().fill(pal.bg)).show(ctx, |ui| {
+            let bounds = ui.max_rect(); let side_w = 220.;
+            let side = Rect::from_min_max(bounds.min + vec2(8., 8.), pos2(bounds.left() + side_w + 8., bounds.bottom() - 8.));
+            let drag_side = Rect::from_min_max(pos2(84.0, side.top()), pos2(side.right(), side.top() + 44.0));
+            if ui.interact(drag_side, ui.id().with("home-drag-side"), Sense::drag()).drag_started_by(PointerButton::Primary) {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            choice = self.sidebar(ui, side, can_resume, pal);
+
+            let x = side.right() + 24.; let right = bounds.right() - 16.; let top = bounds.top();
+            if !self.searching {
+                let drag_top = Rect::from_min_max(pos2(side.right(), top), pos2((right - 52.0).max(side.right()), top + 52.0));
+                if ui.interact(drag_top, ui.id().with("home-drag-top"), Sense::drag()).drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+            }
+            text_left(ui, pos2(x, top + 34.), self.page.title(), 21., pal.text, true);
+            let area = Rect::from_min_max(pos2(x + 6., top + 85.), pos2(right - 14., bounds.bottom() - 14.));
+            let search_btn = Rect::from_center_size(pos2(right - 21., top + 34.), vec2(42., 36.));
+            let sr = click(ui, search_btn, if self.searching { "关闭搜索" } else { "搜索导图" });
+            ui.painter().rect(search_btn, 18., if sr.hovered() { pal.selected } else { pal.search_bg }, Stroke::new(1_f32, if sr.has_focus() { pal.muted } else { pal.card_border }), StrokeKind::Inside);
+            glyph(ui, search_btn.center(), if self.searching { '\u{e1b1}' } else { '\u{e154}' }, 17., pal.text);
+            if sr.clicked() { self.searching = !self.searching; self.focus_search = self.searching; if !self.searching { self.query.clear(); } }
+            if self.searching {
+                let search = Rect::from_min_max(pos2((right - 270.).max(x + 70.), top + 17.), pos2(search_btn.left() - 8., top + 47.));
+                ui.painter().rect_filled(search, 7., pal.side);
+                let r = ui.put(search.shrink2(vec2(7., 2.)), TextEdit::singleline(&mut self.query).id_salt("library-query").frame(false).text_color(pal.text).hint_text(RichText::new("搜索导图").color(pal.muted)));
+                if self.focus_search { r.request_focus(); self.focus_search = false; }
+            } else if self.page == Page::Examples {
+                let bar = Rect::from_min_max(pos2(x + 110., top + 18.), pos2((search_btn.left() - 10.).max(x + 120.), top + 50.));
+                ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        for &cat in Category::FILTERS {
+                            if ui.selectable_label(self.template_cat == cat, cat.label()).clicked() {
+                                self.template_cat = cat;
+                                self.selected = None;
+                            }
+                        }
+                    });
+                });
+            }
+            let cards = self.cards();
+            ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                if let Some(msg) = self.warning { ui.colored_label(pal.muted, msg); }
+                if cards.is_empty() {
+                    let mid = area.center() - vec2(0., 32.);
+                    glyph(ui, mid, if self.query.trim().is_empty() { '\u{e045}' } else { '\u{e154}' }, 28., pal.muted);
+                    let label = if !self.query.trim().is_empty() { "未找到匹配的导图" } else if self.page == Page::Removed { "没有已移除的导图" } else { "暂无收藏" };
+                    ui.painter().text(mid + vec2(0., 33.), Align2::CENTER_CENTER, label, FontId::proportional(14.), pal.muted); return;
+                }
+                ScrollArea::vertical().id_salt(("library-grid", self.page)).show(ui, |ui| {
+                    let width = ui.available_width(); let gap = 27.; let cols = (((width + gap) / 180.).floor() as usize).max(1);
+                    let cw = (width - gap * (cols - 1) as f32) / cols as f32; let ch = cw * 0.625;
+                    for row in cards.chunks(cols) {
+                        let (strip, _) = ui.allocate_exact_size(vec2(width, ch + 49.), Sense::hover());
+                        if !ui.is_rect_visible(strip) { continue; }
+                        for (i, (action, name, fav)) in row.iter().enumerate() {
+                            let r = Rect::from_min_size(strip.min + vec2(i as f32 * (cw + gap), 0.), vec2(cw, ch));
+                            ui.push_id(("library-card", action_key(action)), |ui| {
+                                let label = Rect::from_min_size(pos2(r.left(), r.bottom() + 5.), vec2(cw, 36.));
+                                let hit = click(ui, r.union(label), name); let p = ui.painter();
+                                p.rect_filled(r, 11., if *action == Choice::New { pal.new_card } else { pal.card_bg });
+                                match action {
+                                    Choice::New => { let c = r.center(); let s = Stroke::new(2.4_f32, pal.new_plus); p.line_segment([c - vec2(16., 0.), c + vec2(16., 0.)], s); p.line_segment([c - vec2(0., 16.), c + vec2(0., 16.)], s); },
+                                    Choice::Demo if self.settings.show_previews => paint_walk(p, r),
+                                    Choice::Template(id) => {
+                                        if self.settings.show_previews {
+                                            if let Some(sheet) = templates::preview_sheet(id) {
+                                                crate::canvas::paint_example_preview(p, r.shrink(4.), sheet);
+                                            }
+                                        } else {
+                                            glyph(ui, r.center(), '\u{e063}', 29., Color32::from_gray(158));
+                                        }
+                                        if let Some(sp) = templates::spec(id) {
+                                            let bg = p.layout_no_wrap(sp.structure_label.to_owned(), FontId::proportional(10.), Color32::from_rgb(56, 62, 74));
+                                            let badge = Rect::from_min_size(pos2(r.left() + 6., r.bottom() - 22.), bg.size() + vec2(10., 4.));
+                                            p.rect_filled(badge, 5., Color32::from_rgba_unmultiplied(238, 241, 246, 225));
+                                            p.galley(badge.min + vec2(5., 2.), bg, Color32::from_rgb(56, 62, 74));
+                                        }
+                                    }
+                                    Choice::Path(path) if self.settings.show_previews => if let Some(tex) = self.preview(ctx, path) {
+                                        let sz = tex.size_vec2(); let sz = sz * (r.width() / sz.x).min(r.height() / sz.y) * 0.95;
+                                        p.image(tex.id(), Rect::from_center_size(r.center(), sz), Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
+                                    } else { glyph(ui, r.center(), '\u{e0d0}', 29., Color32::from_gray(158)); },
+                                    _ => glyph(ui, r.center(), '\u{e0d0}', 29., Color32::from_gray(158))
+                                }
+                                let selected = self.selected.as_ref() == Some(action);
+                                if hit.hovered() || hit.has_focus() || selected {
+                                    p.rect_stroke(r, 11., Stroke::new(2.0_f32, if selected { Color32::from_rgb(167, 124, 250) } else { pal.muted }), StrokeKind::Inside);
+                                } else {
+                                    p.rect_stroke(r, 11., Stroke::new(1.0_f32, pal.card_border), StrokeKind::Inside);
+                                }
+                                if hit.clicked() && self.page != Page::Removed {
+                                    let keyboard = !hit.clicked_by(PointerButton::Primary);
+                                    if *action == Choice::New || keyboard || (selected && hit.double_clicked()) { choice = Some(action.clone()); }
+                                    else { self.selected = Some(action.clone()); hit.request_focus(); }
+                                }
+                                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(13.), pal.text);
+                                job.wrap.max_width = label.width() - 8.; job.wrap.max_rows = 1; job.wrap.break_anywhere = true;
+                                let galley = p.layout_job(job);
+                                if selected { p.rect_filled(Rect::from_center_size(label.center(), vec2(galley.size().x + 8., 22.)), 4., pal.selected); }
+                                crate::interface::paint_centered(p, label.center(), galley, pal.text);
+                                if *action != Choice::New {
+                                    let sr = Rect::from_min_size(r.right_top() + vec2(-28., 4.), vec2(24., 24.));
+                                    let removed = self.page == Page::Removed;
+                                    let btn = click(ui, sr, if removed { "恢复到资料库" } else if *fav { "取消收藏" } else { "添加收藏" });
+                                    if hit.hovered() || hit.has_focus() || btn.hovered() || btn.has_focus() || *fav || removed {
+                                        p.rect_filled(sr, 7., pal.side); glyph(ui, sr.center(), if removed { '\u{e14b}' } else { '\u{e179}' }, 14., if *fav && !removed { Color32::from_rgb(249, 193, 83) } else { pal.text });
+                                    }
+                                    if btn.clicked() || (removed && hit.clicked()) { if removed { self.set_removed(action, false) } else { self.toggle_star(action) } }
+                                    hit.context_menu(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(0., 2.);
+                                        ui.set_min_width(148.);
+                                        if !removed && crate::interface::menu_item(ui, Some('\u{e179}'), if *fav { "取消收藏" } else { "添加收藏" }, None, true).clicked() {
+                                            self.toggle_star(action); ui.close_menu();
+                                        }
+                                        if matches!(action, Choice::Path(_)) && crate::interface::menu_item(ui, Some(if removed { '\u{e14b}' } else { '\u{e18d}' }), if removed { "恢复到资料库" } else { "从资料库移除" }, None, true).clicked() {
+                                            self.set_removed(action, !removed); ui.close_menu();
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                    }
+                });
+            });
+        });
+        choice
+    }
+}
+
+fn action_key(c:&Choice)->&Path { match c{Choice::Path(p)=>p,Choice::Demo=>Path::new("demo"),Choice::Template(id)=>Path::new(id),_=>Path::new("new")} }
+
+fn click(ui:&Ui, rect:Rect, label:&str)->Response {
+    let r=ui.interact(rect,ui.make_persistent_id(("library-button",label)),Sense::click());
+    r.widget_info(||WidgetInfo::labeled(WidgetType::Button,true,label));
+    r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label)
+}
+fn glyph(ui:&Ui, pos:Pos2, c:char, size:f32, color:Color32) {
+    ui.painter().text(pos,Align2::CENTER_CENTER,c,FontId::new(size,FontFamily::Name("lucide".into())),color);
+}
+fn text_left(ui:&Ui,point:Pos2,label:&str,size:f32,color:Color32,strong:bool){
+    let p=ui.painter();let g=p.layout_no_wrap(label.to_owned(),FontId::proportional(size),color);
+    let center=point+vec2(g.size().x*0.5,0.);
+    if strong {crate::interface::paint_centered(p,center+vec2(0.45,0.),g.clone(),color);}
+    crate::interface::paint_centered(p,center,g,color);
+}
+fn nav(ui:&Ui,r:Rect,label:&str,icon:char,selected:bool,primary:bool,pal:LibraryPalette)->bool {
+    let hit=click(ui,r,label);
+    if primary || selected || hit.hovered() || hit.has_focus(){ui.painter().rect_filled(r,8.,if primary && hit.hovered(){pal.accent_hover}else if primary{pal.accent}else{pal.selected});}
+    if hit.has_focus(){ui.painter().rect_stroke(r,8.,Stroke::new(1.0_f32,pal.muted),StrokeKind::Inside);}
+    let size=if primary{15.}else{13.5}; let col=if primary{Color32::WHITE}else{pal.nav_text};
+    let g=ui.painter().layout_no_wrap(label.to_owned(),FontId::proportional(size),col);
+    let x=if primary{r.center().x-(g.size().x+6.)*0.5}else{r.left()+18.};
+    glyph(ui,pos2(x,r.center().y),icon,16.,col);
+    text_left(ui,pos2(x+if primary{13.}else{18.},r.center().y),label,size,col,primary || label=="我的导图");hit.clicked()
+}
+
+fn paint_walk(p:&Painter,r:Rect) {
+    static SHEET:std::sync::OnceLock<serde_json::Value>=std::sync::OnceLock::new();
+    let sheet=SHEET.get_or_init(||crate::document::Document::demo().sheets.remove(0));
+    crate::canvas::paint_example_preview(p,r.shrink(4.),sheet);
+}
+
+fn read_thumbnail(path:&Path)->Option<ColorImage> {
+    const LIMIT:u64=4*1024*1024;
+    let m=fs::symlink_metadata(path).ok()?;
+    if !m.is_file() || m.len()>64*1024*1024{return None;}
+    let mut zip=zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
+    let file=zip.by_name("Thumbnails/thumbnail.png").ok()?;
+    if file.size()>LIMIT || file.encrypted(){return None;}
+    let mut bytes=Vec::new();file.take(LIMIT+1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64>LIMIT{return None;}
+    let mut reader=image::ImageReader::with_format(Cursor::new(bytes),image::ImageFormat::Png);
+    let mut limits=image::Limits::default();limits.max_image_width=Some(4096);limits.max_image_height=Some(4096);limits.max_alloc=Some(64*1024*1024);reader.limits(limits);
+    let img=reader.decode().ok()?.thumbnail(384,240).into_rgba8();
+    Some(ColorImage::from_rgba_unmultiplied([img.width() as usize,img.height() as usize],img.as_raw()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_routes_clicks_and_filters_cards_without_a_window() {
+        let ctx=Context::default();
+        let mut fonts=FontDefinitions::default();
+        fonts.families.insert(FontFamily::Name("lucide".into()),fonts.families[&FontFamily::Proportional].clone());ctx.set_fonts(fonts);
+        let mut lib=Library::load(None);
+        let time=std::cell::Cell::new(0.0);
+        let frame=|events:Vec<Event>, lib:&mut Library| {
+            time.set(time.get()+1./60.);
+            let mut out=None;let _=ctx.run(RawInput{time:Some(time.get()),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1000.,750.))),events,..Default::default()},|c|{out=lib.show(c,true)});out
+        };
+        let click_at=|p:Pos2, lib:&mut Library| {
+            frame(vec![Event::PointerMoved(p)],lib);
+            frame(vec![Event::PointerButton{pos:p,button:PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}],lib);
+            frame(vec![Event::PointerButton{pos:p,button:PointerButton::Primary,pressed:false,modifiers:Modifiers::NONE}],lib)
+        };
+        assert_eq!(click_at(pos2(323.,120.),&mut lib),Some(Choice::New));
+        assert_eq!(click_at(pos2(515.,120.),&mut lib),None);assert_eq!(lib.selected,Some(Choice::Demo));
+        assert_eq!(frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}],&mut lib),Some(Choice::Demo));
+        frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE}],&mut lib);
+        assert_eq!(click_at(pos2(90.,200.),&mut lib),Some(Choice::Open));
+        assert_eq!(click_at(pos2(90.,680.),&mut lib),Some(Choice::Resume));
+        assert_eq!(click_at(pos2(90.,358.),&mut lib),None);assert_eq!(lib.page,Page::Stars);
+        assert_eq!(click_at(pos2(323.,120.),&mut lib),None);
+        click_at(pos2(90.,394.),&mut lib);assert_eq!(lib.page,Page::Examples);
+        time.set(time.get()+1.);
+        assert_eq!(click_at(pos2(323.,120.),&mut lib),None);assert_eq!(lib.selected,Some(Choice::Demo));
+        assert_eq!(click_at(pos2(323.,120.),&mut lib),Some(Choice::Demo));
+        click_at(pos2(90.,265.),&mut lib);assert!(!lib.expanded);
+        click_at(pos2(90.,265.),&mut lib);assert!(lib.expanded);
+        click_at(pos2(90.,301.),&mut lib);assert_eq!(lib.page,Page::All);
+        click_at(pos2(90.,164.),&mut lib);click_at(pos2(960.,32.),&mut lib);assert!(lib.searching);
+        frame(vec![Event::Text("城市".into())],&mut lib);assert_eq!(lib.query,"城市");
+    }
+
+    #[test]
+    fn first_recent_card_matches_reference_bounds_at_1024_points() {
+        let ctx=Context::default();
+        let mut fonts=FontDefinitions::default(); fonts.families.insert(FontFamily::Name("lucide".into()),fonts.families[&FontFamily::Proportional].clone());ctx.set_fonts(fonts);
+        let mut lib=Library::load(None);
+        let out=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1024.,768.))),..Default::default()},|ctx|{lib.show(ctx,false);});
+        let pal = LibraryPalette::new(false);
+        let tile=out.shapes.iter().find_map(|s|match &s.shape {Shape::Rect(r) if r.fill==pal.new_card=>Some(r.rect),_=>None}).expect("new map tile");
+        assert!((tile.left()-258.).abs()<1. && (tile.top()-85.).abs()<1.,"{tile:?}");
+        assert!((tile.width()-164.).abs()<1. && (tile.height()-102.5).abs()<1.,"{tile:?}");
+    }
+
+    #[test]
+    fn home_follows_system_light_and_dark_themes() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(FontFamily::Name("lucide".into()), fonts.families[&FontFamily::Proportional].clone());
+        ctx.set_fonts(fonts);
+        let mut lib = Library::load(None);
+
+        let light_out = ctx.run(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 768.))),
+            system_theme: Some(egui::Theme::Light),
+            ..Default::default()
+        }, |ctx| { lib.show(ctx, false); });
+        let light_pal = LibraryPalette::new(false);
+        assert!(light_out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == light_pal.bg)));
+
+        let dark_out = ctx.run(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 768.))),
+            system_theme: Some(egui::Theme::Dark),
+            ..Default::default()
+        }, |ctx| { lib.show(ctx, false); });
+        let dark_pal = LibraryPalette::new(true);
+        assert!(dark_out.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == dark_pal.bg)));
+    }
+
+    #[test]
+    fn recent_favorite_round_trip_and_embedded_png() {
+        let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir=env::temp_dir().join(format!("branchbook-library-test-{}-{nonce}",std::process::id()));fs::create_dir(&dir).unwrap();
+        let path=dir.join("fixture.xmind");let store=Some(dir.join("library.json"));
+        let mut png=Cursor::new(Vec::new());image::RgbaImage::from_pixel(2,1,image::Rgba([19,23,28,255])).write_to(&mut png,image::ImageFormat::Png).unwrap();
+        let mut zip=zip::ZipWriter::new(fs::File::create(&path).unwrap());zip.start_file("Thumbnails/thumbnail.png",zip::write::SimpleFileOptions::default()).unwrap();zip.write_all(png.get_ref()).unwrap();zip.finish().unwrap();
+        let thumb=read_thumbnail(&path).unwrap();assert_eq!(thumb.pixels[0],Color32::from_rgb(19,23,28));
+        let mut lib=Library::load(store.clone());lib.remember(&path);lib.entries[0].favorite=true;lib.demo_star=true;lib.remember(&path);
+        let mut loaded=Library::load(store.clone());assert!(loaded.demo_star);assert_eq!(loaded.entries.len(),1);assert!(loaded.entries[0].favorite);assert_eq!(loaded.entries[0].path,path.canonicalize().unwrap());
+        let action=Choice::Path(loaded.entries[0].path.clone());let bytes=fs::read(&path).unwrap();
+        loaded.set_removed(&action,true);let mut reopened=Library::load(store);
+        assert!(!reopened.cards().iter().any(|c|c.0==action));
+        reopened.navigate(Page::Removed);assert_eq!(reopened.cards()[0].0,action);
+        reopened.set_removed(&action,false);reopened.navigate(Page::Stars);
+        assert!(reopened.cards().iter().any(|c|c.0==action));assert_eq!(fs::read(path).unwrap(),bytes);
+    }
+
+    #[test]
+    fn template_gallery_filters_by_category_and_keyword_and_stars() {
+        let mut lib = Library::load(None);
+        lib.navigate(Page::Examples);
+        let all_cards = lib.cards();
+        assert_eq!(all_cards[0].0, Choice::Demo);
+        assert_eq!(all_cards.len(), 1 + templates::ALL.len());
+
+        lib.template_cat = Category::Analysis;
+        let analysis = lib.cards();
+        assert!(analysis.iter().any(|(c, _, _)| c == &Choice::Template("fishbone-rca".into())));
+        assert!(!analysis.iter().any(|(c, _, _)| c == &Choice::Demo));
+
+        lib.template_cat = Category::All;
+        lib.query = "鱼骨".into();
+        let search = lib.cards();
+        assert_eq!(search.len(), 1);
+        assert_eq!(search[0].0, Choice::Template("fishbone-rca".into()));
+
+        lib.query.clear();
+        lib.toggle_star(&Choice::Template("okr-plan".into()));
+        lib.navigate(Page::Stars);
+        assert!(lib.cards().iter().any(|(c, _, fav)| c == &Choice::Template("okr-plan".into()) && *fav));
+    }
+}

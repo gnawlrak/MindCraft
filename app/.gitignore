@@ -1,0 +1,6 @@
+/target/
+/shots/
+/checks/
+*.app/
+*.dmg
+.DS_Store

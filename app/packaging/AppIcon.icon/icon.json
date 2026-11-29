@@ -1,0 +1,46 @@
+{
+  "fill" : {
+    "automatic-gradient" : "srgb:0.89804,0.27059,0.29412,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "accents.svg",
+          "name" : "accents"
+        },
+        {
+          "glass" : true,
+          "image-name" : "cards.svg",
+          "name" : "cards"
+        },
+        {
+          "glass" : false,
+          "image-name" : "branches.svg",
+          "name" : "branches"
+        }
+      ],
+      "position" : {
+        "scale" : 1.18,
+        "translation-in-points" : [
+          0,
+          0
+        ]
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.45
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.35
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}
