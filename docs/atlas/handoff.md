@@ -1,0 +1,17 @@
+# Handoff
+
+## Completed in Latest Session
+- Executed full **Option A UI Redesign** with unified Coral Red (`#D9464E` / `#EB5E66`) brand accent:
+  1. Aligned macOS traffic lights (`TRAFFIC_LIGHT_CENTER_Y = 22.0`) inside the 44pt top bar (`macos_window.rs`).
+  2. Separated `Panel::Slide` from `Panel::Format` (`editor.rs`, `format_sidebar.rs`, `topic_inspector.rs`, `workspace.rs`), leaving Format as a clean 2-tab (`样式` | `画布`) inspector.
+  3. Unified Coral Red brand accent across `interface.rs`, `library.rs`, `settings.rs`, `canvas.rs`, `zones.rs`, `topic_inspector.rs`, `map_inspector.rs`, and `gantt.rs`.
+  4. Rebuilt Editor chrome as docked native panels: 44pt unified toolbar (with exposed Undo/Redo + segmented `导图 | 大纲 | 甘特图 | 演说` switcher), multi-tab strip below the toolbar, 280pt/276pt docked sidebars, and 28pt bottom status bar (fixing Outliner bottom occlusion).
+  5. Updated Gantt axis headers from `D1/D2` to real calendar dates (`MM/DD` via `format_gantt_day`).
+  6. De-homogenized Home (`library.rs`) into a full-height macOS sidebar + 52pt top action bar and Settings (`settings.rs`) into a macOS left-rail modal.
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **123 passed, 0 failed**.
+- Verified `cargo check --release --manifest-path "app/Cargo.toml"`: **exit 0**.
+- Prepared `v0.2.0` release: bumped `Cargo.toml` / `Cargo.lock` / `Info.plist`, refreshed `docs/images/*.png`, updated `README.md` & `app/README.md`, and packaged `MindCraft-0.2.0-macos-arm64.dmg`.
+
+## Open TODOs
+- Run interactive visual smoke check on macOS (`cargo run --manifest-path "app/Cargo.toml"`) to capture updated Light/Dark screenshots for `README.md` if desired.
+- TODO: Remove or `#[allow(dead_code)]` unused `concentric_radius` / `window_corner_radius` / `sidebar_corner_radius` helpers in `app/src/macos_window.rs` if no longer needed after removing floating card insets.

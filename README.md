@@ -10,14 +10,14 @@
 
 <p align="center">
   <a href="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/gnawlrak/MindCraft/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/gnawlrak/MindCraft?style=flat-square&color=5c2de2"></a>
+  <a href="https://github.com/gnawlrak/MindCraft/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/gnawlrak/MindCraft?style=flat-square&color=d9464e"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2b68bf?style=flat-square">
   <img alt="Stack" src="https://img.shields.io/badge/Built%20with-Rust%20%C2%B7%20egui%20%C2%B7%20wgpu-1f2328?style=flat-square">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-16816e?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/gnawlrak/MindCraft/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20DMG-5c2de2?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/gnawlrak/MindCraft/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20DMG-d9464e?style=for-the-badge&logo=apple&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -34,8 +34,8 @@
 > **Pure local, zero cloud lock-in, zero telemetry.** MindCraft ships as a **12 MB** native GPU-accelerated binary that opens and saves standard `.xmind` workbooks offline, preserves unknown fields and attachments, and renders crisply in Light and Dark mode.
 
 <p align="center">
-  <img alt="MindCraft editor with floating capsules, mind-map canvas, and Format Inspector" src="docs/images/hero-editor.png" width="900"><br>
-  <sub>MindCraft editor — floating command capsules, live canvas rendering, and the three-tab Format Inspector</sub>
+  <img alt="MindCraft editor with unified 44pt toolbar, mind-map canvas, and 2-tab Format Inspector" src="docs/images/hero-editor.png" width="900"><br>
+  <sub>MindCraft v0.2.0 editor — 44pt unified toolbar, 30pt status bar, live canvas rendering, and 2-tab Format Inspector</sub>
 </p>
 
 ---
@@ -46,9 +46,9 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 
 - **Think & Structure**: 14 professional layouts — Mind Map, Logic (Right/Left), Org Chart (Down/Up), Tree (Left/Right), Fishbone (Left/Right/Double), Timeline (Horizontal/Vertical), Matrix, and Tree Table — with per-branch mixed `structureClass` overrides and 18 built-in daily templates across 5 scenarios.
 - **Style & Illustrate**: In-place multi-line text editing, system fonts, tapered branches, hand-drawn lines, custom color palettes, Style Painter, Callouts, local images, hyperlinks & internal `xmind:#id` jumps, file attachments, LaTeX math, Boundaries, Summaries, Relationships, Zones, and custom SVG markers/stickers.
-- **Present & Plan**: Interactive Outliner (`Tab`/`Shift+Tab`/`Option+Arrows`), Gantt chart with automatic parent task roll-ups, Fullscreen Pitch Mode with step-by-step reveal, and Focus Mode with live timer & word counter.
+- **Present & Plan**: Interactive Outliner (`Tab`/`Shift+Tab`/`Option+Arrows`), Gantt chart with real calendar date headers (`MM/DD`) and automatic parent task roll-ups, dedicated Pitch Slide sidebar + Fullscreen Pitch Mode, and Focus Mode with live timer & word counter.
 - **Exchange Files**: Open modern `.xmind` (`content.json`) and legacy `content.xml` archives, Markdown, OPML, and FreeMind `.mm`. Save with ZIP Deflate compression and auto-generated `Thumbnails/thumbnail.png`, or export offline to **PNG** (1x/2x/3x, optional transparent background), **SVG**, **PDF**, **Markdown**, **OPML**, **Word (`.docx`)**, **Excel (`.xlsx`)**, and **PowerPoint (`.pptx`)**.
-- **Native macOS Experience**: Multi-tab workspace (`⌘T`, `⌘W`, `⌘1~9`), floating 5-tab Settings (`⌘,`), Finder double-click `.xmind` association (`kAEOpenDocuments`), adaptive Light/Dark icon & system theme sync, and periodic auto-save with crash recovery.
+- **Native macOS Experience**: Docked `44pt` unified toolbar (with exposed Undo/Redo & traffic-light centering), multi-tab workspace (`⌘T`, `⌘W`, `⌘1~9`), macOS left-rail Preferences modal (`⌘,`), full-height Home workspace, Finder double-click `.xmind` association (`kAEOpenDocuments`), system symbol font fallback (`⇧`/`⌥`/`⌘`), adaptive Light/Dark sync, and periodic auto-save with crash recovery.
 
 ---
 
@@ -71,7 +71,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 
 | Platform | Artifact | Notes |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon / `arm64`)** | [`MindCraft-0.1.0-macos-arm64.dmg`](https://github.com/gnawlrak/MindCraft/releases/latest) | Universal `.xmind` UTI association, adaptive Light/Dark icon, ~7.1 MB compressed DMG |
+| **macOS (Apple Silicon / `arm64`)** | [`MindCraft-0.2.0-macos-arm64.dmg`](https://github.com/gnawlrak/MindCraft/releases/latest) | Universal `.xmind` UTI association, adaptive Light/Dark icon, ~7.1 MB compressed DMG |
 | **Linux / Windows / Intel macOS** | Build from source | Compiles natively with `cargo build --release --locked` |
 
 > [!TIP]
@@ -114,7 +114,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# Run all 121 unit tests offline
+# Run all 123 unit tests offline
 cargo test --locked
 
 # Run optimized Release build
@@ -129,16 +129,16 @@ zsh package.zsh
 ## Architecture
 
 ```text
+docs/atlas/                   # Architecture, feature map & logic notes
 app/
 ├── Cargo.toml / Cargo.lock   # Rust crate & locked dependencies
 ├── package.zsh               # macOS .app Release packager & UTI registrar
 ├── packaging/                # Info.plist & adaptive Light/Dark app icons
-├── docs/atlas/               # Architecture, feature map & logic notes
 └── src/
     ├── main.rs               # Entry point & native viewport configuration
     ├── workspace.rs          # Multi-tab workspace & global shortcuts
-    ├── library.rs            # Home library, recents, favorites & templates
-    ├── settings.rs           # AppSettings & floating 5-tab SettingsModal
+    ├── library.rs            # Native full-height Home library & templates
+    ├── settings.rs           # AppSettings & macOS left-rail SettingsModal
     ├── editor.rs             # Workbook state, undo/redo & keyboard actions
     ├── canvas.rs             # 14-layout engine, rendering & pointer interactions
     ├── document.rs           # .xmind Deflate ZIP reader/writer & thumbnails

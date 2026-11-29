@@ -344,8 +344,8 @@ impl SettingsModal {
         }
         let dark = resolve_dark(settings.theme, ctx);
         let screen = ctx.screen_rect();
-        let modal_w = (screen.width() - 48.0).clamp(460.0, 620.0);
-        let modal_h = (screen.height() - 48.0).clamp(400.0, 560.0);
+        let modal_w = (screen.width() - 48.0).clamp(540.0, 700.0);
+        let modal_h = (screen.height() - 48.0).clamp(420.0, 520.0);
         let modal_rect = Rect::from_center_size(screen.center(), vec2(modal_w, modal_h));
         let mut changed = false;
         let mut close_clicked = false;
@@ -371,10 +371,13 @@ impl SettingsModal {
             });
 
         let card_bg = if dark { Color32::from_rgb(35, 38, 46) } else { Color32::WHITE };
+        let rail_bg = if dark { Color32::from_rgb(30, 32, 39) } else { Color32::from_rgb(246, 246, 248) };
         let card_border = if dark { Color32::from_rgb(62, 67, 78) } else { Color32::from_rgb(220, 224, 232) };
-        let ink = if dark { Color32::from_rgb(242, 245, 250) } else { Color32::from_rgb(30, 34, 42) };
-        let muted = if dark { Color32::from_rgb(168, 176, 190) } else { Color32::from_rgb(112, 118, 130) };
-        let line = if dark { Color32::from_rgb(54, 58, 68) } else { Color32::from_rgb(232, 235, 240) };
+        let ink = if dark { Color32::from_rgb(242, 245, 250) } else { Color32::from_rgb(24, 24, 27) };
+        let muted = if dark { Color32::from_rgb(168, 176, 190) } else { Color32::from_rgb(113, 113, 122) };
+        let line = if dark { Color32::from_rgb(54, 58, 68) } else { Color32::from_rgb(228, 230, 235) };
+        let acc = if dark { Color32::from_rgb(235, 94, 102) } else { Color32::from_rgb(217, 70, 78) };
+        let tint = if dark { Color32::from_rgb(66, 36, 40) } else { Color32::from_rgb(252, 236, 237) };
 
         Area::new(Id::new("settings-floating-modal"))
             .order(Order::Foreground)
@@ -384,7 +387,7 @@ impl SettingsModal {
                 Frame::new()
                     .fill(card_bg)
                     .stroke(Stroke::new(1.0_f32, card_border))
-                    .corner_radius(16.0)
+                    .corner_radius(14.0)
                     .shadow(epaint::Shadow {
                         offset: [0, 14],
                         blur: 36,
@@ -395,96 +398,98 @@ impl SettingsModal {
                         ui.set_min_size(modal_rect.size());
                         ui.set_max_size(modal_rect.size());
 
-                        // Header bar with macOS traffic-light dots + centered title
-                        let (header, _) = ui.allocate_exact_size(vec2(modal_w, 40.0), Sense::hover());
-                        let close_center = pos2(header.left() + 20.0, header.center().y);
-                        let close_res = ui.interact(
-                            Rect::from_center_size(close_center, vec2(18.0, 18.0)),
-                            ui.id().with("settings-close-dot"),
-                            Sense::click(),
-                        ).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("关闭设置 (Esc)");
-                        ui.painter().circle_filled(close_center, 6.0, Color32::from_rgb(255, 95, 87));
-                        if close_res.hovered() {
-                            ui.painter().text(
-                                close_center,
-                                Align2::CENTER_CENTER,
-                                "×",
-                                FontId::proportional(11.0),
-                                Color32::from_rgb(90, 16, 12),
-                            );
-                        }
-                        if close_res.clicked() {
-                            close_clicked = true;
-                        }
-                        let inert_dot = if dark { Color32::from_rgb(68, 72, 82) } else { Color32::from_rgb(222, 225, 230) };
-                        for i in 1..=2 {
-                            ui.painter().circle_filled(close_center + vec2(i as f32 * 20.0, 0.0), 6.0, inert_dot);
-                        }
-                        ui.painter().text(
-                            header.center(),
-                            Align2::CENTER_CENTER,
-                            "设置",
-                            FontId::proportional(14.5),
-                            ink,
-                        );
+                        let rail_w = 180.0;
+                        let rail_rect = Rect::from_min_size(modal_rect.min, vec2(rail_w, modal_h));
+                        ui.painter().rect_filled(rail_rect, epaint::CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, rail_bg);
+                        ui.painter().vline(rail_rect.right(), rail_rect.y_range(), Stroke::new(1.0_f32, line));
 
-                        // Centered 5-tab icon bar
-                        let (tab_bar, _) = ui.allocate_exact_size(vec2(modal_w, 60.0), Sense::hover());
-                        let tab_w = 72.0;
-                        let gap = 8.0;
-                        let total_w = SettingsTab::ALL.len() as f32 * tab_w + (SettingsTab::ALL.len() - 1) as f32 * gap;
-                        let start_x = tab_bar.center().x - total_w * 0.5;
-                        for (idx, tab) in SettingsTab::ALL.into_iter().enumerate() {
-                            let r = Rect::from_min_size(
-                                pos2(start_x + idx as f32 * (tab_w + gap), tab_bar.top() + 2.0),
-                                vec2(tab_w, 52.0),
-                            );
-                            let res = ui
-                                .interact(r, ui.id().with(("settings-tab", idx)), Sense::click())
-                                .on_hover_cursor(CursorIcon::PointingHand);
-                            let active = self.tab == tab;
-                            if active || res.hovered() {
-                                let fill = if active {
-                                    if dark { Color32::from_rgb(54, 59, 72) } else { Color32::from_rgb(238, 240, 244) }
-                                } else if dark {
-                                    Color32::from_rgb(44, 48, 58)
-                                } else {
-                                    Color32::from_rgb(245, 246, 249)
-                                };
-                                ui.painter().rect_filled(r, 10.0, fill);
+                        // Left rail: traffic lights + title + vertical tab list + version footer
+                        ui.scope_builder(UiBuilder::new().max_rect(rail_rect), |ui| {
+                            let (header, _) = ui.allocate_exact_size(vec2(rail_w, 38.0), Sense::hover());
+                            let close_center = pos2(header.left() + 18.0, header.center().y);
+                            let close_res = ui.interact(
+                                Rect::from_center_size(close_center, vec2(18.0, 18.0)),
+                                ui.id().with("settings-close-dot"),
+                                Sense::click(),
+                            ).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("关闭设置 (Esc)");
+                            ui.painter().circle_filled(close_center, 6.0, Color32::from_rgb(255, 95, 87));
+                            if close_res.hovered() {
+                                ui.painter().text(
+                                    close_center,
+                                    Align2::CENTER_CENTER,
+                                    "×",
+                                    FontId::proportional(11.0),
+                                    Color32::from_rgb(90, 16, 12),
+                                );
                             }
-                            let fg = if active { ink } else { muted };
-                            ui.painter().text(
-                                pos2(r.center().x, r.top() + 18.0),
-                                Align2::CENTER_CENTER,
-                                tab.icon(),
-                                FontId::new(18.0, FontFamily::Name("lucide".into())),
-                                fg,
-                            );
-                            ui.painter().text(
-                                pos2(r.center().x, r.bottom() - 12.0),
-                                Align2::CENTER_CENTER,
-                                tab.label(),
-                                FontId::proportional(11.5),
-                                fg,
-                            );
-                            if res.clicked() {
-                                self.tab = tab;
+                            if close_res.clicked() {
+                                close_clicked = true;
                             }
-                        }
+                            let inert_dot = if dark { Color32::from_rgb(68, 72, 82) } else { Color32::from_rgb(222, 225, 230) };
+                            for i in 1..=2 {
+                                ui.painter().circle_filled(close_center + vec2(i as f32 * 18.0, 0.0), 6.0, inert_dot);
+                            }
+                            ui.painter().text(
+                                pos2(header.right() - 14.0, header.center().y),
+                                Align2::RIGHT_CENTER,
+                                "偏好设置",
+                                FontId::proportional(12.0),
+                                muted,
+                            );
 
-                        ui.painter().hline(
-                            (modal_rect.left() + 1.0)..=(modal_rect.right() - 1.0),
-                            tab_bar.bottom() + 2.0,
-                            Stroke::new(1.0_f32, line),
-                        );
-                        ui.add_space(10.0);
+                            ui.add_space(6.0);
+                            for (idx, tab) in SettingsTab::ALL.into_iter().enumerate() {
+                                let (r, _) = ui.allocate_exact_size(vec2(rail_w - 20.0, 32.0), Sense::click());
+                                let r = r.translate(vec2(10.0, 0.0));
+                                let res = ui.interact(r, ui.id().with(("settings-tab", idx)), Sense::click())
+                                    .on_hover_cursor(CursorIcon::PointingHand);
+                                let active = self.tab == tab;
+                                if active || res.hovered() {
+                                    let fill = if active {
+                                        tint
+                                    } else if dark {
+                                        Color32::from_rgb(44, 48, 58)
+                                    } else {
+                                        Color32::from_rgb(236, 238, 242)
+                                    };
+                                    ui.painter().rect_filled(r, 8.0, fill);
+                                }
+                                let fg = if active { acc } else { ink };
+                                ui.painter().text(
+                                    pos2(r.left() + 18.0, r.center().y),
+                                    Align2::CENTER_CENTER,
+                                    tab.icon(),
+                                    FontId::new(15.0, FontFamily::Name("lucide".into())),
+                                    fg,
+                                );
+                                ui.painter().text(
+                                    pos2(r.left() + 34.0, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    tab.label(),
+                                    FontId::proportional(13.0),
+                                    fg,
+                                );
+                                if res.clicked() {
+                                    self.tab = tab;
+                                }
+                            }
+
+                            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                                ui.add_space(12.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    ui.label(RichText::new(format!("MindCraft v{}", env!("CARGO_PKG_VERSION"))).size(11.0).color(muted));
+                                });
+                            });
+                        });
 
                         let body_rect = Rect::from_min_max(
-                            pos2(modal_rect.left() + 22.0, tab_bar.bottom() + 12.0),
+                            pos2(rail_rect.right() + 24.0, modal_rect.top() + 20.0),
                             pos2(modal_rect.right() - 22.0, modal_rect.bottom() - 16.0),
                         );
                         ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                            ui.label(RichText::new(self.tab.label()).size(16.0).strong().color(ink));
+                            ui.add_space(10.0);
                             ScrollArea::vertical().id_salt("settings-modal-scroll").show(ui, |ui| {
                                 ui.set_width(body_rect.width());
                                 ui.spacing_mut().item_spacing.y = 14.0;
@@ -825,7 +830,7 @@ fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool, dark: bool) -> bo
     let track = if !enabled {
         if dark { Color32::from_rgb(52, 56, 66) } else { Color32::from_rgb(225, 228, 234) }
     } else if *value {
-        if dark { Color32::from_rgb(106, 96, 255) } else { Color32::from_rgb(30, 32, 38) }
+        if dark { Color32::from_rgb(235, 94, 102) } else { Color32::from_rgb(217, 70, 78) }
     } else if dark {
         Color32::from_rgb(72, 77, 90)
     } else {

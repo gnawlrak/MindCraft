@@ -53,7 +53,7 @@ pub fn show(ed: &mut Editor, ui: &mut Ui) {
 
     ScrollArea::vertical().show(ui, |ui| {
         let width = ui.available_width();
-        ui.add_space(56.0);
+        ui.add_space(20.0);
         ui.horizontal(|ui| {
             ui.add_space((width * 0.08).min(90.0));
             ui.vertical(|ui| {
@@ -140,7 +140,7 @@ pub fn show(ed: &mut Editor, ui: &mut Ui) {
                 }
             });
         });
-        ui.add_space(48.0);
+        ui.add_space(24.0);
         let _ = (Align2::CENTER_CENTER, FontId::proportional(12.0));
     });
 }

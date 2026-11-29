@@ -45,11 +45,12 @@ fn map_switch(ui: &mut Ui, name: &str, on: bool) -> bool {
     );
     let track = Rect::from_center_size(r.right_center() - vec2(18., 0.), vec2(36., 16.));
     let dark = ui.visuals().dark_mode;
+    let acc = crate::interface::ChromePalette::of(ui).acc;
     p.rect(
         track,
         8.,
         if on {
-            if dark { Color32::from_rgb(74, 134, 232) } else { color(0x373a3d) }
+            acc
         } else if dark {
             Color32::from_rgb(68, 74, 86)
         } else {
@@ -58,11 +59,11 @@ fn map_switch(ui: &mut Ui, name: &str, on: bool) -> bool {
         Stroke::new(
             0.8_f32,
             if response.has_focus() {
-                color(0x298ace)
+                acc
+            } else if on {
+                acc
             } else if dark {
                 Color32::from_rgb(88, 95, 110)
-            } else if on {
-                color(0x282a2c)
             } else {
                 color(0xc5c9ca)
             },

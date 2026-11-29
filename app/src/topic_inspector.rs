@@ -55,9 +55,9 @@ fn inspector_tabs(ui: &mut Ui, active: usize) -> usize {
     let dark = ui.visuals().dark_mode;
     let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::hover());
     ui.painter().rect_filled(track, 17., if dark { Color32::from_rgb(44, 48, 56) } else { color(0xe4e7eb) });
-    let width = (track.width() - 8.) / 3.;
+    let width = (track.width() - 8.) / 2.;
     let mut next = active;
-    for (i, label) in ["样式", "演说", "画布"].iter().enumerate() {
+    for (i, label) in ["样式", "画布"].iter().enumerate() {
         let r = Rect::from_min_size(
             track.min + vec2(4. + i as f32 * width, 4.),
             vec2(width, 25.),
@@ -1017,17 +1017,18 @@ fn tiny_switch(ui: &mut Ui, v: &mut bool, label: &str) -> bool {
     }
     let track = Rect::from_center_size(r.center(), vec2(36., 16.));
     let dark = ui.visuals().dark_mode;
+    let acc = crate::interface::ChromePalette::of(ui).acc;
     ui.painter().rect(
         track,
         8.,
         if *v {
-            if dark { Color32::from_rgb(74, 134, 232) } else { color(0x35393c) }
+            acc
         } else if dark {
             Color32::from_rgb(68, 74, 86)
         } else {
             color(0xd7dadb)
         },
-        Stroke::new(1_f32, if dark { Color32::from_rgb(88, 95, 110) } else { color(0xc4c7c8) }),
+        Stroke::new(1_f32, if *v { acc } else if dark { Color32::from_rgb(88, 95, 110) } else { color(0xc4c7c8) }),
         StrokeKind::Inside,
     );
     let c = track.center() + vec2(if *v { 7. } else { -7. }, 0.);

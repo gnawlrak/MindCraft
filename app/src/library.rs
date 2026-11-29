@@ -10,7 +10,6 @@ const MAX_FILES: usize = 48;
 pub(crate) struct LibraryPalette {
     pub bg: Color32,
     pub side: Color32,
-    pub side_border: Color32,
     pub text: Color32,
     pub muted: Color32,
     pub nav_text: Color32,
@@ -29,39 +28,37 @@ impl LibraryPalette {
     pub fn new(dark: bool) -> Self {
         if dark {
             Self {
-                bg: Color32::from_rgb(30, 32, 38),
+                bg: Color32::from_rgb(29, 31, 37),
                 side: Color32::from_rgb(24, 26, 31),
-                side_border: Color32::from_rgb(48, 52, 60),
                 text: Color32::from_rgb(246, 248, 252),
-                muted: Color32::from_rgb(176, 184, 198),
-                nav_text: Color32::from_rgb(230, 234, 240),
-                selected: Color32::from_rgb(48, 52, 60),
-                accent: Color32::from_rgb(106, 0, 250),
-                accent_hover: Color32::from_rgb(126, 38, 255),
+                muted: Color32::from_rgb(168, 176, 190),
+                nav_text: Color32::from_rgb(228, 232, 238),
+                selected: Color32::from_rgb(66, 36, 40),
+                accent: Color32::from_rgb(235, 94, 102),
+                accent_hover: Color32::from_rgb(245, 114, 121),
                 line: Color32::from_rgb(46, 49, 56),
-                new_card: Color32::from_rgb(24, 26, 29),
+                new_card: Color32::from_rgb(34, 36, 44),
                 new_plus: Color32::from_gray(200),
-                card_bg: Color32::WHITE,
+                card_bg: Color32::from_rgb(36, 38, 46),
                 card_border: Color32::from_rgb(64, 68, 78),
-                search_bg: Color32::from_rgb(44, 47, 54),
+                search_bg: Color32::from_rgb(40, 43, 50),
             }
         } else {
             Self {
-                bg: Color32::from_rgb(246, 247, 250),
-                side: Color32::WHITE,
-                side_border: Color32::from_rgb(228, 231, 236),
-                text: Color32::from_rgb(30, 34, 42),
-                muted: Color32::from_rgb(108, 114, 126),
-                nav_text: Color32::from_rgb(56, 62, 74),
-                selected: Color32::from_rgb(236, 240, 247),
-                accent: Color32::from_rgb(92, 45, 226),
-                accent_hover: Color32::from_rgb(112, 68, 242),
-                line: Color32::from_rgb(232, 234, 238),
-                new_card: Color32::from_rgb(240, 242, 246),
-                new_plus: Color32::from_rgb(96, 104, 118),
+                bg: Color32::WHITE,
+                side: Color32::from_rgb(246, 246, 248),
+                text: Color32::from_rgb(24, 24, 27),
+                muted: Color32::from_rgb(113, 113, 122),
+                nav_text: Color32::from_rgb(63, 63, 70),
+                selected: Color32::from_rgb(252, 236, 237),
+                accent: Color32::from_rgb(217, 70, 78),
+                accent_hover: Color32::from_rgb(198, 56, 65),
+                line: Color32::from_rgb(228, 230, 235),
+                new_card: Color32::from_rgb(247, 247, 250),
+                new_plus: Color32::from_rgb(113, 113, 122),
                 card_bg: Color32::WHITE,
-                card_border: Color32::from_rgb(218, 222, 230),
-                search_bg: Color32::WHITE,
+                card_border: Color32::from_rgb(222, 224, 230),
+                search_bg: Color32::from_rgb(246, 246, 248),
             }
         }
     }
@@ -270,34 +267,40 @@ impl Library {
 
     fn sidebar(&mut self, ui: &mut Ui, side: Rect, can_resume: bool, pal: LibraryPalette) -> Option<Choice> {
         let mut choice = None;
-        let radius = crate::macos_window::sidebar_corner_radius(8.0);
-        let shadow = epaint::Shadow { offset: [3, 2], blur: 14, spread: 0, color: Color32::from_black_alpha(28) };
-        ui.painter().add(shadow.as_shape(side, radius.round() as u8));
-        ui.painter().rect(side, radius, pal.side, Stroke::new(1_f32, pal.side_border), StrokeKind::Inside);
+        ui.painter().rect_filled(side, 0.0, pal.side);
+        ui.painter().vline(side.right(), side.y_range(), Stroke::new(1_f32, pal.line));
         let left = side.left() + 12.;
         let width = side.width() - 24.;
         let footer = side.bottom() - 44.;
         let resume = footer - 36.;
-        let scroll = Rect::from_min_max(side.min + vec2(12., 4.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 4.));
+
+        // Brand identity below the 44pt traffic-light zone
+        let brand_rect = Rect::from_min_size(pos2(left + 6., side.top() + 50.), vec2(26., 26.));
+        ui.painter().rect_filled(brand_rect, 7., pal.accent);
+        crate::interface::paint_centered(
+            ui.painter(),
+            brand_rect.center(),
+            ui.painter().layout_no_wrap("M".into(), FontId::proportional(13.5), Color32::WHITE),
+            Color32::WHITE,
+        );
+        text_left(ui, pos2(brand_rect.right() + 9., brand_rect.center().y - 6.), crate::APP_NAME, 13.5, pal.text, true);
+        text_left(ui, pos2(brand_rect.right() + 9., brand_rect.center().y + 8.), "本地原生导图", 10.5, pal.muted, false);
+
+        let scroll = Rect::from_min_max(pos2(left, side.top() + 90.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 6.));
         ui.scope_builder(UiBuilder::new().max_rect(scroll), |ui| {
             ScrollArea::vertical().id_salt("library-navigation").show(ui, |ui| {
-                let (content, _) = ui.allocate_exact_size(vec2(width, if self.expanded { 436. } else { 400. }), Sense::hover());
+                let (content, _) = ui.allocate_exact_size(vec2(width, if self.expanded { 280. } else { 244. }), Sense::hover());
                 let row = |y: f32| Rect::from_min_size(content.min + vec2(0., y), vec2(width, 32.));
-                let badge = content.min + vec2(24., 64.);
-                ui.painter().circle_stroke(badge, 15., Stroke::new(1_f32, pal.muted));
-                glyph(ui, badge, '\u{e128}', 17., pal.text);
-                text_left(ui, badge + vec2(25., 0.), crate::APP_NAME, 13., pal.text, true);
-                if nav(ui, row(100.), "新建导图", '\u{e140}', false, true, pal) { choice = Some(Choice::New); }
-                if nav(ui, row(144.), Page::Recent.title(), '\u{e24f}', self.page == Page::Recent, false, pal) { self.navigate(Page::Recent); }
-                if nav(ui, row(180.), "打开本地文件", '\u{e0cd}', false, false, pal) { choice = Some(Choice::Open); }
-                ui.painter().hline(content.x_range(), content.top() + 224., Stroke::new(1_f32, pal.line));
-                let group = row(237.);
+                if nav(ui, row(4.), Page::Recent.title(), '\u{e24f}', self.page == Page::Recent, false, pal) { self.navigate(Page::Recent); }
+                if nav(ui, row(40.), "打开本地文件", '\u{e0cd}', false, false, pal) { choice = Some(Choice::Open); }
+                ui.painter().hline(content.x_range(), content.top() + 82., Stroke::new(1_f32, pal.line));
+                let group = row(88.);
                 if nav(ui, group, "我的导图", '\u{e045}', false, false, pal) { self.expanded = !self.expanded; }
                 glyph(ui, group.right_center() - vec2(15., 0.), if self.expanded { '\u{e071}' } else { '\u{e073}' }, 12., pal.muted);
-                if self.expanded && nav(ui, row(273.), Page::All.title(), '\u{e0f8}', self.page == Page::All, false, pal) { self.navigate(Page::All); }
+                if self.expanded && nav(ui, row(124.), Page::All.title(), '\u{e0f8}', self.page == Page::All, false, pal) { self.navigate(Page::All); }
                 let shift = if self.expanded { 0. } else { 36. };
-                ui.painter().hline(content.x_range(), content.top() + 317. - shift, Stroke::new(1_f32, pal.line));
-                for (page, y, icon) in [(Page::Stars, 330., '\u{e179}'), (Page::Examples, 366., '\u{e063}'), (Page::Removed, 402., '\u{e18d}')] {
+                ui.painter().hline(content.x_range(), content.top() + 166. - shift, Stroke::new(1_f32, pal.line));
+                for (page, y, icon) in [(Page::Stars, 172., '\u{e179}'), (Page::Examples, 208., '\u{e063}'), (Page::Removed, 244., '\u{e18d}')] {
                     if nav(ui, row(y - shift), page.title(), icon, self.page == page, false, pal) { self.navigate(page); }
                 }
             });
@@ -316,35 +319,45 @@ impl Library {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) { self.searching = true; self.focus_search = true; }
         if self.searching && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.searching = false; self.query.clear(); }
         CentralPanel::default().frame(Frame::new().fill(pal.bg)).show(ctx, |ui| {
-            let bounds = ui.max_rect(); let side_w = 220.;
-            let side = Rect::from_min_max(bounds.min + vec2(8., 8.), pos2(bounds.left() + side_w + 8., bounds.bottom() - 8.));
+            let bounds = ui.max_rect(); let side_w = 228.;
+            let side = Rect::from_min_max(bounds.min, pos2(bounds.left() + side_w, bounds.bottom()));
             let drag_side = Rect::from_min_max(pos2(84.0, side.top()), pos2(side.right(), side.top() + 44.0));
             if ui.interact(drag_side, ui.id().with("home-drag-side"), Sense::drag()).drag_started_by(PointerButton::Primary) {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
             choice = self.sidebar(ui, side, can_resume, pal);
 
-            let x = side.right() + 24.; let right = bounds.right() - 16.; let top = bounds.top();
+            let x = side.right() + 24.; let right = bounds.right() - 24.; let top = bounds.top();
+            let topbar_h = 52.0;
+            ui.painter().hline(side.right()..=bounds.right(), top + topbar_h, Stroke::new(1_f32, pal.line));
             if !self.searching {
-                let drag_top = Rect::from_min_max(pos2(side.right(), top), pos2((right - 52.0).max(side.right()), top + 52.0));
+                let drag_top = Rect::from_min_max(pos2(side.right(), top), pos2((right - 160.0).max(side.right()), top + topbar_h));
                 if ui.interact(drag_top, ui.id().with("home-drag-top"), Sense::drag()).drag_started_by(PointerButton::Primary) {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
             }
-            text_left(ui, pos2(x, top + 34.), self.page.title(), 21., pal.text, true);
-            let area = Rect::from_min_max(pos2(x + 6., top + 85.), pos2(right - 14., bounds.bottom() - 14.));
-            let search_btn = Rect::from_center_size(pos2(right - 21., top + 34.), vec2(42., 36.));
+            text_left(ui, pos2(x, top + topbar_h * 0.5), self.page.title(), 17., pal.text, true);
+
+            // Top-right primary CTA ("+ 新建导图") + search button
+            let new_btn = Rect::from_min_size(pos2(right - 92., top + 11.), vec2(92., 30.));
+            let nr = click(ui, new_btn, "新建导图");
+            ui.painter().rect_filled(new_btn, 8., if nr.hovered() { pal.accent_hover } else { pal.accent });
+            text_left(ui, pos2(new_btn.left() + 14., new_btn.center().y), "+ 新建导图", 12.5, Color32::WHITE, true);
+            if nr.clicked() { choice = Some(Choice::New); }
+
+            let search_btn = Rect::from_center_size(pos2(new_btn.left() - 24., top + topbar_h * 0.5), vec2(32., 30.));
             let sr = click(ui, search_btn, if self.searching { "关闭搜索" } else { "搜索导图" });
-            ui.painter().rect(search_btn, 18., if sr.hovered() { pal.selected } else { pal.search_bg }, Stroke::new(1_f32, if sr.has_focus() { pal.muted } else { pal.card_border }), StrokeKind::Inside);
-            glyph(ui, search_btn.center(), if self.searching { '\u{e1b1}' } else { '\u{e154}' }, 17., pal.text);
+            ui.painter().rect(search_btn, 8., if sr.hovered() { pal.selected } else { pal.search_bg }, Stroke::new(1_f32, if sr.has_focus() { pal.accent } else { pal.card_border }), StrokeKind::Inside);
+            glyph(ui, search_btn.center(), if self.searching { '\u{e1b1}' } else { '\u{e154}' }, 15., pal.text);
             if sr.clicked() { self.searching = !self.searching; self.focus_search = self.searching; if !self.searching { self.query.clear(); } }
+
             if self.searching {
-                let search = Rect::from_min_max(pos2((right - 270.).max(x + 70.), top + 17.), pos2(search_btn.left() - 8., top + 47.));
-                ui.painter().rect_filled(search, 7., pal.side);
-                let r = ui.put(search.shrink2(vec2(7., 2.)), TextEdit::singleline(&mut self.query).id_salt("library-query").frame(false).text_color(pal.text).hint_text(RichText::new("搜索导图").color(pal.muted)));
+                let search = Rect::from_min_max(pos2((search_btn.left() - 220.).max(x + 90.), top + 11.), pos2(search_btn.left() - 8., top + 41.));
+                ui.painter().rect(search, 8., pal.search_bg, Stroke::new(1_f32, pal.card_border), StrokeKind::Inside);
+                let r = ui.put(search.shrink2(vec2(8., 3.)), TextEdit::singleline(&mut self.query).id_salt("library-query").frame(false).text_color(pal.text).hint_text(RichText::new("搜索导图").color(pal.muted)));
                 if self.focus_search { r.request_focus(); self.focus_search = false; }
             } else if self.page == Page::Examples {
-                let bar = Rect::from_min_max(pos2(x + 110., top + 18.), pos2((search_btn.left() - 10.).max(x + 120.), top + 50.));
+                let bar = Rect::from_min_max(pos2(x + 96., top + 10.), pos2((search_btn.left() - 10.).max(x + 110.), top + 42.));
                 ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
                     ui.horizontal_centered(|ui| {
                         for &cat in Category::FILTERS {
@@ -356,6 +369,7 @@ impl Library {
                     });
                 });
             }
+            let area = Rect::from_min_max(pos2(x, top + topbar_h + 18.), pos2(right, bounds.bottom() - 16.));
             let cards = self.cards();
             ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                 if let Some(msg) = self.warning { ui.colored_label(pal.muted, msg); }
@@ -403,7 +417,7 @@ impl Library {
                                 }
                                 let selected = self.selected.as_ref() == Some(action);
                                 if hit.hovered() || hit.has_focus() || selected {
-                                    p.rect_stroke(r, 11., Stroke::new(2.0_f32, if selected { Color32::from_rgb(167, 124, 250) } else { pal.muted }), StrokeKind::Inside);
+                                    p.rect_stroke(r, 11., Stroke::new(2.0_f32, if selected { pal.accent } else { pal.muted }), StrokeKind::Inside);
                                 } else {
                                     p.rect_stroke(r, 11., Stroke::new(1.0_f32, pal.card_border), StrokeKind::Inside);
                                 }
@@ -466,11 +480,11 @@ fn nav(ui:&Ui,r:Rect,label:&str,icon:char,selected:bool,primary:bool,pal:Library
     let hit=click(ui,r,label);
     if primary || selected || hit.hovered() || hit.has_focus(){ui.painter().rect_filled(r,8.,if primary && hit.hovered(){pal.accent_hover}else if primary{pal.accent}else{pal.selected});}
     if hit.has_focus(){ui.painter().rect_stroke(r,8.,Stroke::new(1.0_f32,pal.muted),StrokeKind::Inside);}
-    let size=if primary{15.}else{13.5}; let col=if primary{Color32::WHITE}else{pal.nav_text};
+    let size=if primary{15.}else{13.5}; let col=if primary{Color32::WHITE}else if selected{pal.accent}else{pal.nav_text};
     let g=ui.painter().layout_no_wrap(label.to_owned(),FontId::proportional(size),col);
     let x=if primary{r.center().x-(g.size().x+6.)*0.5}else{r.left()+18.};
     glyph(ui,pos2(x,r.center().y),icon,16.,col);
-    text_left(ui,pos2(x+if primary{13.}else{18.},r.center().y),label,size,col,primary || label=="我的导图");hit.clicked()
+    text_left(ui,pos2(x+if primary{13.}else{18.},r.center().y),label,size,col,primary || selected || label=="我的导图");hit.clicked()
 }
 
 fn paint_walk(p:&Painter,r:Rect) {
@@ -518,18 +532,19 @@ mod tests {
         assert_eq!(click_at(pos2(515.,120.),&mut lib),None);assert_eq!(lib.selected,Some(Choice::Demo));
         assert_eq!(frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}],&mut lib),Some(Choice::Demo));
         frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE}],&mut lib);
-        assert_eq!(click_at(pos2(90.,200.),&mut lib),Some(Choice::Open));
-        assert_eq!(click_at(pos2(90.,680.),&mut lib),Some(Choice::Resume));
-        assert_eq!(click_at(pos2(90.,358.),&mut lib),None);assert_eq!(lib.page,Page::Stars);
+        assert_eq!(click_at(pos2(930.,26.),&mut lib),Some(Choice::New));
+        assert_eq!(click_at(pos2(90.,146.),&mut lib),Some(Choice::Open));
+        assert_eq!(click_at(pos2(90.,686.),&mut lib),Some(Choice::Resume));
+        assert_eq!(click_at(pos2(90.,278.),&mut lib),None);assert_eq!(lib.page,Page::Stars);
         assert_eq!(click_at(pos2(323.,120.),&mut lib),None);
-        click_at(pos2(90.,394.),&mut lib);assert_eq!(lib.page,Page::Examples);
+        click_at(pos2(90.,314.),&mut lib);assert_eq!(lib.page,Page::Examples);
         time.set(time.get()+1.);
         assert_eq!(click_at(pos2(323.,120.),&mut lib),None);assert_eq!(lib.selected,Some(Choice::Demo));
         assert_eq!(click_at(pos2(323.,120.),&mut lib),Some(Choice::Demo));
-        click_at(pos2(90.,265.),&mut lib);assert!(!lib.expanded);
-        click_at(pos2(90.,265.),&mut lib);assert!(lib.expanded);
-        click_at(pos2(90.,301.),&mut lib);assert_eq!(lib.page,Page::All);
-        click_at(pos2(90.,164.),&mut lib);click_at(pos2(960.,32.),&mut lib);assert!(lib.searching);
+        click_at(pos2(90.,194.),&mut lib);assert!(!lib.expanded);
+        click_at(pos2(90.,194.),&mut lib);assert!(lib.expanded);
+        click_at(pos2(90.,230.),&mut lib);assert_eq!(lib.page,Page::All);
+        click_at(pos2(90.,110.),&mut lib);click_at(pos2(860.,26.),&mut lib);assert!(lib.searching);
         frame(vec![Event::Text("城市".into())],&mut lib);assert_eq!(lib.query,"城市");
     }
 
@@ -541,8 +556,8 @@ mod tests {
         let out=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1024.,768.))),..Default::default()},|ctx|{lib.show(ctx,false);});
         let pal = LibraryPalette::new(false);
         let tile=out.shapes.iter().find_map(|s|match &s.shape {Shape::Rect(r) if r.fill==pal.new_card=>Some(r.rect),_=>None}).expect("new map tile");
-        assert!((tile.left()-258.).abs()<1. && (tile.top()-85.).abs()<1.,"{tile:?}");
-        assert!((tile.width()-164.).abs()<1. && (tile.height()-102.5).abs()<1.,"{tile:?}");
+        assert!((tile.left()-252.).abs()<1. && (tile.top()-70.).abs()<1.,"{tile:?}");
+        assert!((tile.width()-166.75).abs()<1. && (tile.height()-104.22).abs()<1.,"{tile:?}");
     }
 
     #[test]

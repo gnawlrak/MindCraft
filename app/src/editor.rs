@@ -711,6 +711,7 @@ pub enum Panel {
     Format,
     Notes,
     Markers,
+    Slide,
 }
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum LeftPanel { Closed, Search, Task }
@@ -908,7 +909,7 @@ impl Editor {
         if self.path_to(&id).is_none() {
             return;
         }
-        if self.inspector_tab!=2 {self.inspector_tab=1;}
+        self.inspector_tab = 1;
         if let Some(start) = self.rel.take() {
             if start != id
                 && self.path_to(&start).is_some()
