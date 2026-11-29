@@ -1,87 +1,160 @@
-# MindCraft
+<p align="center">
+  <img src="docs/images/app-icon.png" width="108" height="108" alt="MindCraft icon">
+</p>
 
-**MindCraft** is a fast, pure-local desktop mind-mapping application built with **Rust**, **eframe / egui**, and **wgpu**, featuring native `.xmind` compatibility, multi-tab editing, 14 professional layouts, and offline multi-format export.
+<h1 align="center">MindCraft</h1>
 
-[中文文档](app/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+<p align="center">
+  <strong>Fast, pure-local mind-mapping studio built in Rust — natively compatible with <code>.xmind</code>.</strong>
+</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gnawlrak/MindCraft/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/gnawlrak/MindCraft/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/gnawlrak/MindCraft?style=flat-square&color=5c2de2"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-2b68bf?style=flat-square">
+  <img alt="Stack" src="https://img.shields.io/badge/Built%20with-Rust%20%C2%B7%20egui%20%C2%B7%20wgpu-1f2328?style=flat-square">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-16816e?style=flat-square"></a>
+</p>
 
-- **Native `.xmind` Compatibility & Fast Local Storage**
-  - Opens and saves modern `.xmind` (`content.json`) and imports legacy `content.xml` archives while preserving unknown fields, embedded assets, and attachments.
-  - Compresses archives with ZIP Deflate and automatically generates real `Thumbnails/thumbnail.png` previews on save.
-  - Supports macOS Finder double-click / "Open With" (`kAEOpenDocuments`) — opening directly into a new tab or focusing an already-open tab.
-- **14 Professional Layouts & Mixed Branch Structures**
-  - Mind Map, Logic (Right/Left), Org Chart (Down/Up), Tree (Left/Right), Fishbone (Left/Right/Double), Timeline (Horizontal/Vertical), Matrix, and Tree Table, with per-branch `structureClass` overrides.
-- **18 Built-in Daily Templates**
-  - Covers Work, Analysis, Learning, Organization, and Life scenarios with category filtering, keyword search, favorites, and live vector previews.
-- **Multi-Tab Workspace & Floating Preferences (`⌘,`)**
-  - Multi-document tabs (`⌘T`, `⌘W`, `⌘1~9`) with periodic auto-save and crash recovery snapshots.
-  - Apple-style 5-tab floating Settings modal (`General`, `Editor`, `Calendar`, `Export`, `Shortcuts`) supporting Light / Dark / System themes, scroll wheel pan/zoom mode, quick-add `+` toggle, auto-edit on insert, default layout & palette, calendar week-start & date format, transparent PNG export, and thumbnail toggle.
-- **Multi-View & Rich Topic Objects**
-  - Interactive Outliner, Gantt chart with task roll-ups, Fullscreen Pitch Mode, Focus Mode with timer & word counter.
-  - Callouts, local images, hyperlinks & internal `xmind:#id` jumps, file attachments, LaTeX math rendering, boundaries, summaries, relationships, zones, style painter, tapered branches, and hand-drawn style.
-- **Pure-Local Import & Export**
-  - Import: `.xmind`, Markdown, OPML, FreeMind `.mm`.
-  - Export: `.xmind`, PNG (1x/2x/3x, optional transparent background), SVG, PDF, Markdown, OPML, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`).
+<p align="center">
+  <a href="https://github.com/gnawlrak/MindCraft/releases/latest"><img alt="Download for macOS" src="https://img.shields.io/badge/Download%20for%20macOS-Apple%20Silicon%20DMG-5c2de2?style=for-the-badge&logo=apple&logoColor=white"></a>
+</p>
 
-## Quick Start
+<p align="center">
+  <a href="app/README.md"><b>简体中文文档</b></a> ·
+  <a href="#what-works-today">What works</a> ·
+  <a href="#showcase">Showcase</a> ·
+  <a href="#downloads">Downloads</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#architecture">Architecture</a>
+</p>
 
-### Download (macOS Apple Silicon)
-Download `MindCraft-0.1.0-macos-arm64.dmg` from [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases), open the `.dmg`, and drag `MindCraft.app` into **Applications**.
+> [!NOTE]
+> **Pure local, zero cloud lock-in, zero telemetry.** MindCraft ships as a **12 MB** native GPU-accelerated binary that opens and saves standard `.xmind` workbooks offline, preserves unknown fields and attachments, and renders crisply in Light and Dark mode.
 
-> **Unsigned / Ad-hoc Signed Build Note**: Because this release is not notarized with an Apple Developer ID certificate, macOS Gatekeeper may block first launch. After copying to `/Applications`, run:
+<p align="center">
+  <img alt="MindCraft editor with floating capsules, mind-map canvas, and Format Inspector" src="docs/images/hero-editor.png" width="900"><br>
+  <sub>MindCraft editor — floating command capsules, live canvas rendering, and the three-tab Format Inspector</sub>
+</p>
+
+---
+
+## What works today
+
+MindCraft is built for speed, clarity, and complete local ownership of your maps.
+
+- **Think & Structure**: 14 professional layouts — Mind Map, Logic (Right/Left), Org Chart (Down/Up), Tree (Left/Right), Fishbone (Left/Right/Double), Timeline (Horizontal/Vertical), Matrix, and Tree Table — with per-branch mixed `structureClass` overrides and 18 built-in daily templates across 5 scenarios.
+- **Style & Illustrate**: In-place multi-line text editing, system fonts, tapered branches, hand-drawn lines, custom color palettes, Style Painter, Callouts, local images, hyperlinks & internal `xmind:#id` jumps, file attachments, LaTeX math, Boundaries, Summaries, Relationships, Zones, and custom SVG markers/stickers.
+- **Present & Plan**: Interactive Outliner (`Tab`/`Shift+Tab`/`Option+Arrows`), Gantt chart with automatic parent task roll-ups, Fullscreen Pitch Mode with step-by-step reveal, and Focus Mode with live timer & word counter.
+- **Exchange Files**: Open modern `.xmind` (`content.json`) and legacy `content.xml` archives, Markdown, OPML, and FreeMind `.mm`. Save with ZIP Deflate compression and auto-generated `Thumbnails/thumbnail.png`, or export offline to **PNG** (1x/2x/3x, optional transparent background), **SVG**, **PDF**, **Markdown**, **OPML**, **Word (`.docx`)**, **Excel (`.xlsx`)**, and **PowerPoint (`.pptx`)**.
+- **Native macOS Experience**: Multi-tab workspace (`⌘T`, `⌘W`, `⌘1~9`), floating 5-tab Settings (`⌘,`), Finder double-click `.xmind` association (`kAEOpenDocuments`), adaptive Light/Dark icon & system theme sync, and periodic auto-save with crash recovery.
+
+---
+
+## Showcase
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Home library and template gallery with live previews" src="docs/images/home-library.png"><br><sub>Home library, favorites, and 18 daily templates with live vector previews</sub></td>
+    <td width="50%"><img alt="Markers, stickers, and illustrations sidebar" src="docs/images/markers-panel.png"><br><sub>Markers, custom stickers, and illustrations sidebar with drag-and-drop</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img alt="Paired Task Calendar and Slide preview sidebars" src="docs/images/task-slide.png"><br><sub>Paired Task Calendar (configurable week-start & date format) and Pitch Slide preview</sub></td>
+    <td width="50%"><img alt="Global Search and Replace alongside the Format Inspector" src="docs/images/search-format.png"><br><sub>Global Search & Replace with canvas highlighting alongside the Format Inspector</sub></td>
+  </tr>
+</table>
+
+---
+
+## Downloads
+
+| Platform | Artifact | Notes |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon / `arm64`)** | [`MindCraft-0.1.0-macos-arm64.dmg`](https://github.com/gnawlrak/MindCraft/releases/latest) | Universal `.xmind` UTI association, adaptive Light/Dark icon, ~7.1 MB compressed DMG |
+| **Linux / Windows / Intel macOS** | Build from source | Compiles natively with `cargo build --release --locked` |
+
+> [!TIP]
+> **Unsigned / Ad-hoc Signed macOS Build**: Releases are ad-hoc signed without an Apple Developer ID notarization certificate. After dragging `MindCraft.app` into `/Applications`, run this once in Terminal if Gatekeeper blocks first launch:
 > ```zsh
 > xattr -cr /Applications/MindCraft.app
 > ```
-> (or right-click `MindCraft.app` → **Open**, or allow it in **System Settings → Privacy & Security**).
+
+---
+
+## Keyboard Shortcuts
+
+<details>
+<summary>View keyboard shortcuts</summary>
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Tab` / `Return` | Add child topic / Add sibling topic |
+| `Space` / `⇧Return` | Edit topic title / New line inside title |
+| `⌘T` / `⌘W` / `⌘1~9` | New tab / Close tab / Switch tabs |
+| `⌘O` / `⌘S` / `⌘,` | Open / Save / Floating Preferences |
+| `⌘F` / `⌘/` / `⌘;` | Global Find & Replace / Fold branch / Drill-down focus |
+| `⌘⌥1` – `⌘⌥9` | Expand selected branch to level 1–9 |
+| `⌥↑` / `⌥↓` | Reorder sibling topics |
+| `⌘⇧[` / `⌘⇧]` | Switch sheets |
+| `Esc` | Exit inline edit / Focus Mode / Gantt / Settings |
+
+</details>
+
+---
+
+## Build from Source
 
 ### Prerequisites
 - Rust toolchain (stable, Edition 2021)
-- macOS (Xcode Command Line Tools) or Linux (`libxcb`, `libxkbcommon`, `libgtk-3` dev packages)
-
-### Build & Test
+- **macOS**: Xcode Command Line Tools
+- **Linux**: `libxcb-render0-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev`, `libxkbcommon-dev`, `libgtk-3-dev`, `libssl-dev`
 
 ```zsh
-cd app
+git clone https://github.com/gnawlrak/MindCraft.git
+cd MindCraft/app
+
+# Run all 121 unit tests offline
 cargo test --locked
+
+# Run optimized Release build
 cargo run --release --locked
-```
 
-### Package macOS App Bundle
-
-```zsh
-cd app
+# Package macOS .app bundle (Thin LTO + stripped symbols + ad-hoc codesign)
 zsh package.zsh
 ```
 
-This builds an optimized Release binary (`lto = "thin"`, stripped symbols), bundles `MindCraft.app` with `.xmind` UTI associations and adaptive Light/Dark icon assets, and ad-hoc signs it.
+---
 
-## Project Structure
+## Architecture
 
 ```text
 app/
 ├── Cargo.toml / Cargo.lock   # Rust crate & locked dependencies
-├── package.zsh               # macOS .app Release packager
-├── packaging/                # Info.plist & adaptive app icons
-├── docs/atlas/               # Architecture, feature map & dev notes
-└── src/                      # Application source code
-    ├── main.rs               # Entry point & viewport configuration
+├── package.zsh               # macOS .app Release packager & UTI registrar
+├── packaging/                # Info.plist & adaptive Light/Dark app icons
+├── docs/atlas/               # Architecture, feature map & logic notes
+└── src/
+    ├── main.rs               # Entry point & native viewport configuration
     ├── workspace.rs          # Multi-tab workspace & global shortcuts
     ├── library.rs            # Home library, recents, favorites & templates
     ├── settings.rs           # AppSettings & floating 5-tab SettingsModal
     ├── editor.rs             # Workbook state, undo/redo & keyboard actions
-    ├── canvas.rs             # Layout engine, rendering & pointer interactions
-    ├── document.rs           # .xmind ZIP archive reader/writer
+    ├── canvas.rs             # 14-layout engine, rendering & pointer interactions
+    ├── document.rs           # .xmind Deflate ZIP reader/writer & thumbnails
     ├── import.rs / export.rs # Local importers & PNG/SVG/PDF/Office exporters
     ├── macos_window.rs       # Traffic-light alignment & Finder open-file handler
     └── ...                   # Outliner, Gantt, Pitch, Zones, Math, Templates
 ```
 
+---
+
 ## Trademark & Independence Notice
 
 MindCraft is an independent open-source project implementing support for the open `.xmind` file format. It is not affiliated with, endorsed by, or sponsored by Xmind Ltd.
 
-## License
+## License & Credits
 
-MindCraft is licensed under the [MIT License](LICENSE).
-Lucide icons (`app/lucide.ttf`) are licensed under the ISC License (see [`app/LUCIDE-LICENSE`](app/LUCIDE-LICENSE)).
+- **Code**: Licensed under the [MIT License](LICENSE).
+- **Icons**: Lucide icon font (`app/lucide.ttf`) is licensed under the ISC License (see [`app/LUCIDE-LICENSE`](app/LUCIDE-LICENSE)).
+- **Stack**: Powered by Rust, [`eframe`](https://github.com/emilk/egui), `egui`, and `wgpu`.
