@@ -28,3 +28,8 @@
 - Added edge auto-scroll (`edge = 46.0`, quadratic pull into `self.pan`) and raised the drag threshold to 4pt so clicks stay clicks.
 - Reused the affordances that already existed — the blue insertion line and the teal `drop` ring from `draw_topic` — and removed a duplicate blue frame that briefly painted around the reparent target.
 - Suite is **128 passed**; `canvas::tests::dropping_between_siblings_reorders_and_a_near_miss_does_not_detach` asserts both actions and painted shapes through a `DragHarness` (which must reuse one `Document` across frames, and must release the pointer after capturing, or `drag_cancelled` sticks).
+
+## 0.2.1 Release (published)
+- PR #4 (`feat/reorder-siblings`) merged as `3a0f541`; tag `v0.2.1`; release "MindCraft 0.2.1 — 拖拽换序可用" is latest, asset `MindCraft-0.2.1-macos-arm64.dmg` 7,488,630 B, sha256 `21c12af618350392f842a7c3a24e1cc156757544e11bc927c78cb1c793548612` (matches the locally built DMG byte for byte; the DMG is not produced by `app/package.zsh` but by `hdiutil create -srcfolder` over a staging folder holding the `.app` plus an `/Applications` symlink).
+- Version bumped in `app/Cargo.toml`, `app/Cargo.lock`, `app/packaging/Info.plist` (build 3) and both READMEs; `CHANGELOG.md` moved `[Unreleased]` to `[0.2.1] - 2026-11-29` and left a fresh empty `[Unreleased]`.
+- Local `main` was a divergent 0.1.0 fragment (`fe8a0fe`, kept as branch `archive/v0.1.0-local`) and now tracks `origin/main`.
