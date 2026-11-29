@@ -7,17 +7,7 @@ pub fn default_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let base = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home().map(|h| h.join(".local/share")))?
-    };
-    Some(base.join("Branchbook/recovery"))
+    crate::paths::subdir("recovery")
 }
 
 pub fn write_snapshot(dir: &Path, doc: &Document, source: Option<&Path>) -> Result<(), String> {

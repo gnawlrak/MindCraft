@@ -34,7 +34,7 @@
 
 <p align="center">
   <img alt="MindCraft 编辑器主界面" src="../docs/images/hero-editor.png" width="900"><br>
-  <sub>MindCraft v0.2.0 编辑器 —— 44pt 统一顶栏、30pt 停靠状态栏、实时画布渲染与双标签页格式检查器</sub>
+  <sub>MindCraft v0.2.1 编辑器 —— 44pt 统一顶栏、30pt 停靠状态栏、实时画布渲染与双标签页格式检查器</sub>
 </p>
 
 ---
@@ -68,7 +68,7 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.2.0-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
+前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.2.1-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
 
 > [!TIP]
 > **未签名 / 自签名提示**：由于当前版本未使用 Apple Developer ID 证书公证，首次打开若遇到 macOS「无法验证开发者」提示，在终端执行一次以下命令即可正常打开：
@@ -105,7 +105,7 @@
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# 运行全部 123 项单元测试
+# 运行全部 128 项单元测试
 cargo test --locked
 
 # 运行 Release 版本

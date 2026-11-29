@@ -8,10 +8,23 @@
   4. Rebuilt Editor chrome as docked native panels: 44pt unified toolbar (with exposed Undo/Redo + segmented `导图 | 大纲 | 甘特图 | 演说` switcher), multi-tab strip below the toolbar, 280pt/276pt docked sidebars, and 28pt bottom status bar (fixing Outliner bottom occlusion).
   5. Updated Gantt axis headers from `D1/D2` to real calendar dates (`MM/DD` via `format_gantt_day`).
   6. De-homogenized Home (`library.rs`) into a full-height macOS sidebar + 52pt top action bar and Settings (`settings.rs`) into a macOS left-rail modal.
-- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **123 passed, 0 failed**.
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **128 passed, 0 failed**.
 - Verified `cargo check --release --manifest-path "app/Cargo.toml"`: **exit 0**.
 - Prepared `v0.2.0` release: bumped `Cargo.toml` / `Cargo.lock` / `Info.plist`, refreshed `docs/images/*.png`, updated `README.md` & `app/README.md`, and packaged `MindCraft-0.2.0-macos-arm64.dmg`.
 
 ## Open TODOs
 - Run interactive visual smoke check on macOS (`cargo run --manifest-path "app/Cargo.toml"`) to capture updated Light/Dark screenshots for `README.md` if desired.
-- TODO: Remove or `#[allow(dead_code)]` unused `concentric_radius` / `window_corner_radius` / `sidebar_corner_radius` helpers in `app/src/macos_window.rs` if no longer needed after removing floating card insets.
+- TODO: ~~Remove or `#[allow(dead_code)]` unused `concentric_radius` / `window_corner_radius` / `sidebar_corner_radius` helpers in `app/src/macos_window.rs`~~ — done: each now carries `#[allow(dead_code)]` plus a comment, because `WINDOW_CORNER_RADIUS` is still refreshed from the live NSWindow in `patch_traffic_lights`.
+
+## Post-release Drift Fixes
+- Crate renamed `branchbook` → `mindcraft`; user data moved from `Branchbook/` to `MindCraft/` with a one-time, non-destructive migration in `app/src/paths.rs` (renames the folder, falls back to copying `library.json`, `recovery/`, `markers/`; never clobbers existing data). The `.xmind` key `branchbookPalette` stays for document compatibility.
+- `CHANGELOG.md` gained `[Unreleased]` and `[0.2.0]` entries.
+- Test counts synced to 127 (`docs/atlas/dev-rules.md`, both handoffs, both READMEs).
+- Added sibling reordering to the canvas context menu and made `⌥↑` / `⌥↓` a lane-bounded step (`Map::reorder_target`, `Canvas::reorder_step`).
+- Removed the stale `app/target/MindCraft-0.1.0-macos-arm64.dmg` and rewrote `capture/README.md`, which wrongly claimed `/Applications/Xmind.app` was an unanalysable folder.
+
+## Drag Reordering (latest)
+- The canvas could not reorder by dragging: entering the gap between two siblings left the 8pt halo, failed the 25% edge test, and fell through to `Action::Detach`, so the branch was torn out as a floating topic. The whole gap is now a drop band and `Detach` requires 28pt of clearance.
+- Added edge auto-scroll (`edge = 46.0`, quadratic pull into `self.pan`) and raised the drag threshold to 4pt so clicks stay clicks.
+- Reused the affordances that already existed — the blue insertion line and the teal `drop` ring from `draw_topic` — and removed a duplicate blue frame that briefly painted around the reparent target.
+- Suite is **128 passed**; `canvas::tests::dropping_between_siblings_reorders_and_a_near_miss_does_not_detach` asserts both actions and painted shapes through a `DragHarness` (which must reuse one `Document` across frames, and must release the pointer after capturing, or `drag_cancelled` sticks).

@@ -15,3 +15,18 @@
 - Unified Coral Red brand accent across `ChromePalette`, `LibraryPalette`, `SettingsModal`, `canvas::FOCUS`, `zones`, `gantt`, `topic_inspector`, and `map_inspector`:
   - Light: `#D9464E` (`rgb(217, 70, 78)`), soft tint `#FCECED` (`rgb(252, 236, 237)`).
   - Dark: `#EB5E66` (`rgb(235, 94, 102)`), soft tint `#422428` (`rgb(66, 36, 40)`).
+
+## Sibling Reordering
+- `Map::reorder_target(id, delta, vertical)` (`canvas.rs`) returns the topic one slot away in the order the lane is painted plus whether it sits after this one in the sheet's JSON order. It walks only siblings on the same side, reverses that walk for a mind map's left lane (`reversed_lane`), rejects summaries/callouts, and requires the target to be mostly along the requested axis — so sideways-stacked layouts answer `vertical = false`, not `true`.
+- `Canvas::reorder_step(sheet, id, Key::ArrowUp | Key::ArrowDown)` (`navigation.rs`) maps the arrow to `delta = ∓1`, builds the `Map`, and returns `Action::Beside(id, anchor, after)`.
+- `Editor::keys` sends `⌥↑` / `⌥↓` through `reorder_step` and leaves `⌥←` / `⌥→` on the spatial `sibling_in_direction` path.
+- The topic context menu offers the pair that matches the lane: `上移`/`下移` with `⌥↑`/`⌥↓`, or `左移`/`右移` with `⌥←`/`⌥→`; both items disappear at the lane edge.
+
+## Drag Reordering
+- `Canvas::show` (`canvas.rs`) keeps `self.drag = Some((id, offset))` while the primary button is down on a topic (`topic_lift` = pointer moved more than 4pt from `press_origin`, so a click or double click never starts a drag).
+- With a drag live, the canvas auto-scrolls: `edge = 46.0`, `pull(d) = (1 - d/edge)^2 * 9`, applied to `self.pan` (and `view.origin`) when the pointer enters an edge band.
+- Drop decision, in order: over a topic (`map.hit`) → its top/bottom quarter inserts (`insertion`) and its middle reparents (`target`); not over any topic → the nearest sibling of the same column within `reach = max(height, 24) + 24/z` vertically and `±24/z` horizontally becomes the insertion anchor, so the whole gap is a band.
+- `after` is visual-to-file converted with `below ^ reversed_lane(parent, side)`; a mind map's left lane therefore answers the drop by what is painted, not by file order.
+- A drop that stays within 28pt of any topic does nothing rather than `Action::Detach`; only clearly empty canvas floats the branch.
+- Affordances: the insertion point is a 2px `rgb(43,104,191)` line plus 3px dot at the sibling's top/bottom edge; the reparent target is the teal `rgb(0x09866a)` ring from `draw_topic(..., drop = true, ...)` (`rect.expand(4.)`, `Stroke::new(2.5, ...)`).
+- Covered by `canvas::tests::dropping_between_siblings_reorders_and_a_near_miss_does_not_detach`, which asserts both the emitted `Action`s and the painted line/ring through `DragHarness`.

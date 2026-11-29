@@ -651,6 +651,41 @@ impl<'a> Map<'a> {
         }
     }
     fn reversed_lane(&self, owner:usize, side:f32) -> bool {owner==0 && self.layout==0 && side<0.}
+    /// The topic one slot away in the order the lane is painted, plus whether it sits after
+    /// this one in the sheet's JSON order. `vertical` picks the axis the arrow points along:
+    /// siblings stacked downwards reorder up/down, siblings stacked sideways left/right. A mind
+    /// map's left lane is the mirrored half of that order, so stepping there walks the index
+    /// backwards and stops at the lane edge instead of jumping across to the other side.
+    fn reorder_target(&self, id: &str, delta: isize, vertical: bool) -> Option<(String, bool)> {
+        let i = self.nodes.iter().position(|n| n.id() == id)?;
+        let parent = self.nodes[i].parent?;
+        if self.nodes[i].summary || self.nodes[i].callout {
+            return None;
+        }
+        let siblings = &self.nodes[parent].kids;
+        let own = siblings.iter().position(|&j| j == i)?;
+        let side = self.nodes[i].side.signum();
+        let mut lane: Vec<usize> = siblings.iter().copied()
+            .filter(|&j| self.nodes[j].side.signum() == side).collect();
+        if self.reversed_lane(parent, self.nodes[i].side) {
+            lane.reverse();
+        }
+        let at = lane.iter().position(|&j| j == i)? as isize;
+        let next = at + delta;
+        if next < 0 || next as usize >= lane.len() {
+            return None;
+        }
+        let target = lane[next as usize];
+        let shift = self.nodes[target].rect.center() - self.nodes[i].rect.center();
+        let signed = if vertical { shift.y } else { shift.x };
+        let across = if vertical { shift.x.abs() } else { shift.y.abs() };
+        let along = if delta < 0 { -signed } else { signed };
+        if along <= 0. || across > along {
+            return None;
+        }
+        let anchor = siblings.iter().position(|&j| j == target)?;
+        Some((self.nodes[target].id().to_owned(), anchor > own))
+    }
     fn range_bounds(&self, owner: usize, range: RangeInclusive<usize>) -> Rect {
         self.nodes[owner].kids[range].iter().fold(Rect::NOTHING, |bounds,&i| {
             self.nodes[i..self.nodes[i].end].iter().fold(bounds, |b,n|b.union(n.rect))
@@ -946,7 +981,7 @@ impl Canvas {
         if ui.input(|i|i.key_pressed(egui::Key::Escape) || !i.focused) {self.cancel_drag();}
         let (summary_outlines,summary_hover)=self.summary_controls(ui,&map,view,selected_ids,area,
             response.contains_pointer() && !self.drag_cancelled && self.drag.is_none() && !self.panning && edit.is_none(),&mut actions);
-        let topic_lift = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().zip(pointer).is_some_and(|(start,now)| (now-start).abs().max_elem()>2.));
+        let topic_lift = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().zip(pointer).is_some_and(|(start,now)| (now-start).abs().max_elem()>4.));
         let pan_drag = response.drag_started_by(middle)
             || response.drag_started_by(egui::PointerButton::Secondary)
             || (topic_lift && ui.input(|s| s.key_down(egui::Key::Space)));
@@ -989,6 +1024,17 @@ impl Canvas {
         }
         let mut target = None;
         let mut insertion = None;
+        if self.drag.is_some() {
+            if let Some(pt) = pointer.filter(|pt| area.contains(*pt)) {
+                let edge = 46.0;
+                let pull = |d: f32| if d < edge { (1. - d/edge).powi(2) * 9. } else { 0. };
+                let drift = vec2(pull(pt.x - area.left()) - pull(area.right() - pt.x), pull(pt.y - area.top()) - pull(area.bottom() - pt.y));
+                if drift != vec2(0., 0.) {
+                    self.pan += drift;
+                    view.origin = area.center() + self.pan;
+                }
+            }
+        }
         if let (Some((id, offset)), Some(pt)) = (&self.drag, pointer) {
             if let Some(i) = map.nodes.iter().position(|n| n.id()==id) {
                 let end = map.nodes[i].end;
@@ -998,17 +1044,36 @@ impl Canvas {
                 let floating_free=map.nodes[i].parent.is_none() && sheet["floatingTopicFlexible"]==true;
                 let free = shift || pin || main_free || floating_free;
                 if area.contains(pt) && !free {
-                    target = map.hit(world,i..end).filter(|&j|!contains_topic(map.nodes[i].data,map.nodes[j].id()));
-                    let near = target.or_else(|| map.nodes.iter().enumerate().rev().find(|(j,n)|
-                        !(i..end).contains(j) && n.rect.expand2(vec2(2.,8.)).contains(world) && !contains_topic(map.nodes[i].data,n.id())).map(|(j,_)|j));
-                    if let Some(j) = near {
-                        let n=&map.nodes[j];
-                        if n.parent.is_some() && !n.summary && (world.y-n.rect.center().y).abs() >= n.rect.height()*0.25 {
-                            insertion=Some((j,world.y>n.rect.center().y));target=None;
+                    // Over a topic: its middle reparents, its top/bottom quarter reorders next to it.
+                    // Between topics: the whole gap belongs to the nearer sibling, so a drop in the
+                    // middle of the gap reorders instead of tearing the branch out as a floating topic.
+                    if let Some(j) = map.hit(world,i..end).filter(|&j|!contains_topic(map.nodes[i].data,map.nodes[j].id())) {
+                        let n = &map.nodes[j];
+                        if n.parent.is_some() && !n.summary && !n.callout && (world.y-n.rect.center().y).abs() >= n.rect.height()*0.25 {
+                            insertion = Some((j,world.y>n.rect.center().y));
+                        } else {
+                            target = Some(j);
+                        }
+                    } else {
+                        let pad = 24.0/view.z;
+                        let mut best: Option<(f32,usize)> = None;
+                        for (j,n) in map.nodes.iter().enumerate() {
+                            if (i..end).contains(&j) || n.parent.is_none() || n.summary || n.callout {continue;}
+                            if contains_topic(map.nodes[i].data,n.id()) {continue;}
+                            let reach = n.rect.height().max(24.) + pad;
+                            let band = Rect::from_min_max(pos2(n.rect.left()-pad,n.rect.center().y-reach),pos2(n.rect.right()+pad,n.rect.center().y+reach));
+                            if !band.contains(world) {continue;}
+                            let d = (world.y-n.rect.center().y).abs();
+                            if best.is_none_or(|(closest,_)| d < closest) {best=Some((d,j));}
+                        }
+                        if let Some((_,j)) = best {
+                            insertion = Some((j,world.y>map.nodes[j].rect.center().y));
                         }
                     }
                 }
-                let inside_source = map.nodes[i..end].iter().any(|n|n.rect.expand(2.).contains(world));
+                // Only a drop that is clearly away from every topic turns a branch into a floating one;
+                // a near miss snaps back instead of detaching the branch.
+                let clear = map.nodes.iter().enumerate().all(|(j,n)| (i..end).contains(&j) || !n.rect.expand(28.).contains(world));
                 let mut center = world + *offset;
                 // Free-moving topics clear occupied bounds unless layering is enabled.
                 if (main_free || floating_free) && sheet["topicOverlapping"]!="overlap" {
@@ -1033,7 +1098,7 @@ impl Canvas {
                         actions.push(Action::Beside(id.clone(),n.id().into(),after));
                     }
                     else if let Some(t) = target { actions.push(Action::Reparent(id.clone(),map.nodes[t].id().into())); }
-                    else if free || !inside_source || map.nodes[i].parent.is_none() {actions.push(Action::Detach(id.clone(),center.x,center.y));}
+                    else if free || clear || map.nodes[i].parent.is_none() {actions.push(Action::Detach(id.clone(),center.x,center.y));}
                     if copy && actions.len()>previous {let drop=actions.pop().unwrap();actions.push(Action::CopyDrop(id.clone(),Box::new(drop)));}
                 }
             }
@@ -1135,31 +1200,46 @@ impl Canvas {
             ui.set_min_width(188.);
             if let Some(n) = self.menu.0.as_ref().and_then(|id|map.nodes.iter().find(|n|n.id()==id)) {
                 let id=n.id();
-                let mut item = |ui:&mut egui::Ui, icon: Option<char>, text:&str, action:Action| {
-                    if crate::interface::menu_item(ui, icon, text, None, true).clicked() { actions.push(action); ui.close_menu(); }
+                let mut item = |ui:&mut egui::Ui, icon: Option<char>, text:&str, hint: Option<&str>, action:Action| {
+                    if crate::interface::menu_item(ui, icon, text, hint, true).clicked() { actions.push(action); ui.close_menu(); }
                 };
-                item(ui, Some('\u{e132}'), "编辑主题", Action::Edit(id.into()));
+                item(ui, Some('\u{e132}'), "编辑主题", None, Action::Edit(id.into()));
                 if n.parent.is_some() && n.data.get("position").is_some() {
-                    item(ui, Some('\u{e14b}'), "恢复自动排版", Action::AutoPlace(id.into()));
+                    item(ui, Some('\u{e14b}'), "恢复自动排版", None, Action::AutoPlace(id.into()));
                 }
-                item(ui, Some('\u{e140}'), "添加子主题", Action::Child(id.into()));
+                item(ui, Some('\u{e140}'), "添加子主题", None, Action::Child(id.into()));
                 if n.parent.is_some() && !n.summary {
-                    item(ui, Some('\u{e140}'), "添加同级主题", Action::Sibling(id.into()));
+                    item(ui, Some('\u{e140}'), "添加同级主题", None, Action::Sibling(id.into()));
                 }
-                if !n.callout { item(ui, Some('\u{e077}'), "插入标注", Action::AddCallout(id.into())); }
-                item(ui, Some('\u{e0f0}'), "插入本地图片…", Action::InsertImage(id.into()));
-                item(ui, Some('\u{e105}'), "设置超链接…", Action::EditField(id.into(),"超链接"));
-                if !n.href.is_empty() { item(ui, Some('\u{e0b9}'), "打开超链接", Action::OpenLink(id.into())); }
-                item(ui, Some('\u{e164}'), "插入公式 (LaTeX)…", Action::EditField(id.into(),"公式"));
+                if map.reorder_target(id, -1, true).is_some() || map.reorder_target(id, 1, true).is_some() {
+                    if let Some((anchor, after)) = map.reorder_target(id, -1, true) {
+                        item(ui, Some('\u{e04e}'), "上移", Some("⌥↑"), Action::Beside(id.into(), anchor, after));
+                    }
+                    if let Some((anchor, after)) = map.reorder_target(id, 1, true) {
+                        item(ui, Some('\u{e046}'), "下移", Some("⌥↓"), Action::Beside(id.into(), anchor, after));
+                    }
+                } else {
+                    if let Some((anchor, after)) = map.reorder_target(id, -1, false) {
+                        item(ui, Some('\u{e04c}'), "左移", Some("⌥←"), Action::Beside(id.into(), anchor, after));
+                    }
+                    if let Some((anchor, after)) = map.reorder_target(id, 1, false) {
+                        item(ui, Some('\u{e04d}'), "右移", Some("⌥→"), Action::Beside(id.into(), anchor, after));
+                    }
+                }
+                if !n.callout { item(ui, Some('\u{e077}'), "插入标注", None, Action::AddCallout(id.into())); }
+                item(ui, Some('\u{e0f0}'), "插入本地图片…", None, Action::InsertImage(id.into()));
+                item(ui, Some('\u{e105}'), "设置超链接…", None, Action::EditField(id.into(),"超链接"));
+                if !n.href.is_empty() { item(ui, Some('\u{e0b9}'), "打开超链接", None, Action::OpenLink(id.into())); }
+                item(ui, Some('\u{e164}'), "插入公式 (LaTeX)…", None, Action::EditField(id.into(),"公式"));
                 if n.can_fold() {
-                    item(ui, Some('\u{e071}'), if n.folded(){"展开分支"}else{"折叠分支"}, Action::Toggle(id.into()));
+                    item(ui, Some('\u{e071}'), if n.folded(){"展开分支"}else{"折叠分支"}, None, Action::Toggle(id.into()));
                 }
-                if !n.kids.is_empty() { item(ui, Some('\u{e10b}'), "按标题排序子主题", Action::SortChildren(id.into())); }
-                if id!=map.nodes[0].id() { item(ui, Some('\u{e256}'), "聚焦此分支 / 退出聚焦", Action::ToggleScope(id.into())); }
+                if !n.kids.is_empty() { item(ui, Some('\u{e10b}'), "按标题排序子主题", None, Action::SortChildren(id.into())); }
+                if id!=map.nodes[0].id() { item(ui, Some('\u{e256}'), "聚焦此分支 / 退出聚焦", None, Action::ToggleScope(id.into())); }
                 crate::interface::menu_sep(ui);
-                item(ui, Some('\u{e0a3}'), "复制样式", Action::CopyStyle(id.into()));
-                item(ui, Some('\u{e087}'), "粘贴样式", Action::PasteStyle(id.into()));
-                item(ui, Some('\u{e14b}'), "重置样式", Action::ResetStyle(id.into()));
+                item(ui, Some('\u{e0a3}'), "复制样式", None, Action::CopyStyle(id.into()));
+                item(ui, Some('\u{e087}'), "粘贴样式", None, Action::PasteStyle(id.into()));
+                item(ui, Some('\u{e14b}'), "重置样式", None, Action::ResetStyle(id.into()));
                 if id!=map.nodes[0].id() {
                     crate::interface::menu_sep(ui);
                     if crate::interface::menu_item_danger(ui, Some('\u{e18d}'), "删除主题", true).clicked() {
@@ -2022,6 +2102,191 @@ mod tests {
                 frame(vec![Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}]);
             }
             assert_eq!(frame(vec![button(to,false)]).1,expected.map(|(a,b)|Action::ResizeSummary("label".into(),a,b)).into_iter().collect::<Vec<_>>());
+    }
+    struct DragHarness { ctx: egui::Context, c: Canvas, doc: Document }
+    impl DragHarness {
+        fn new(layout: usize) -> Self {
+            Self { ctx: egui::Context::default(), c: Canvas { layout, ..Canvas::default() }, doc: Document::blank() }
+        }
+        fn frame(&mut self, sheet: &Value, events: Vec<egui::Event>) -> (Vec<Action>, Vec<(String, Rect)>, Vec<(Color, f32, Rect)>) {
+            let mut edit = None;
+            let mut actions = vec![];
+            let mut rects = vec![];
+            let mut strokes = vec![];
+            let doc = &self.doc;
+            let c = &mut self.c;
+            let output = self.ctx.clone().run(
+                egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(840., 560.))), ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let center = ui.available_rect_before_wrap().center();
+                        actions = c.show(ui, sheet, "a", &mut edit, doc);
+                        let map = Map::build(ui.painter(), sheet, c.layout, 0);
+                        let view = View { origin: center + c.pan, z: c.zoom };
+                        for n in map.nodes.iter().skip(1) {
+                            rects.push((n.id().to_owned(), view.rect(n.rect)));
+                        }
+                    });
+                },
+            );
+            fn walk(shape: &egui::Shape, out: &mut Vec<(Color, f32, Rect)>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => for shape in shapes { walk(shape, out) },
+                    egui::Shape::Rect(r) => if r.stroke.width > 0. { out.push((r.stroke.color, r.stroke.width, r.rect)); },
+                    egui::Shape::LineSegment { points, stroke } => out.push((stroke.color, stroke.width, Rect::from_two_pos(points[0], points[1]))),
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes { walk(&clipped.shape, &mut strokes); }
+            (actions, rects, strokes)
+        }
+        fn rects(&mut self, sheet: &Value) -> Vec<(String, Rect)> { self.frame(sheet, vec![]).1 }
+        fn drag(&mut self, sheet: &Value, from: Pos2, to: Pos2) -> Vec<Action> {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.c.cancel_drag();
+            self.frame(sheet, vec![egui::Event::PointerMoved(from), press(from, true)]);
+            self.frame(sheet, vec![egui::Event::PointerMoved(to)]);
+            self.frame(sheet, vec![press(to, false)]).0
+        }
+        fn drop_frame(&mut self, sheet: &Value, from: Pos2, to: Pos2) -> (Vec<(String, Rect)>, Vec<(Color, f32, Rect)>) {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.c.cancel_drag();
+            self.frame(sheet, vec![egui::Event::PointerMoved(from), press(from, true)]);
+            let (_, rects, strokes) = self.frame(sheet, vec![egui::Event::PointerMoved(to)]);
+            // Release so the next drag starts from a clean pointer state.
+            self.frame(sheet, vec![press(to, false)]);
+            (rects, strokes)
+        }
+    }
+
+    #[test]
+    fn dropping_between_siblings_reorders_and_a_near_miss_does_not_detach() {
+        let sheet = json!({"id":"gap","rootTopic":{"id":"root","title":"Root","children":{"attached":[
+            {"id":"a","title":"Alpha"},{"id":"b","title":"Bravo"},
+            {"id":"c","title":"Charlie"},{"id":"d","title":"Delta"}]}}});
+        let mut h = DragHarness::new(1);
+        let rects = h.rects(&sheet);
+        let r = |id: &str| rects.iter().find(|x| x.0 == id).unwrap().1;
+        // The gap between two stacked siblings is the whole band between them: dropping there reorders,
+        // and the branch is never torn out as a floating topic.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("a").center().x, r("a").top() - 5.)),
+            vec![Action::Beside("d".into(), "a".into(), false)]
+        );
+        assert_eq!(
+            h.drag(&sheet, r("a").center(), pos2(r("d").center().x, r("d").bottom() + 5.)),
+            vec![Action::Beside("a".into(), "d".into(), true)]
+        );
+        // The middle of a gap, nowhere near a topic edge, is still an insertion.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("b").center().x, (r("a").bottom() + r("b").top()) / 2.)),
+            vec![Action::Beside("d".into(), "a".into(), true)]
+        );
+        // Dropping on a topic still reparents, and only real empty canvas floats the branch.
+        assert_eq!(h.drag(&sheet, r("d").center(), r("b").center()), vec![Action::Reparent("d".into(), "b".into())]);
+        assert!(matches!(
+            h.drag(&sheet, r("d").center(), pos2(770., 520.)).as_slice(),
+            [Action::Detach(id, _, _)] if id == "d"
+        ));
+        // The drop affordances are painted, not only computed: a blue line in the gap, the teal
+        // drop highlight on the topic that would become the new parent.
+        let ink = Color::from_rgb(43, 104, 191);
+        let drop_ink = Color::from_rgb(9, 134, 106);
+        let stroked = |shots: Vec<(Color, f32, Rect)>, color: Color| shots.into_iter().filter(|(c, _, _)| *c == color).map(|(_, w, r)| (w, r)).collect::<Vec<_>>();
+        let (live, shots) = h.drop_frame(&sheet, r("d").center(), pos2(r("a").center().x, r("a").top() - 5.));
+        let at = |id: &str| live.iter().find(|x| x.0 == id).unwrap().1;
+        let gap_line = stroked(shots, ink);
+        assert_eq!(gap_line.len(), 1, "a gap drop paints exactly one insertion line");
+        assert!((gap_line[0].0 - 2.).abs() < 0.01);
+        assert!((gap_line[0].1.top() - (at("a").top() - 3.)).abs() <= 1.5);
+        assert!((gap_line[0].1.width() - at("a").width()).abs() <= 1.5);
+        let (live, shots) = h.drop_frame(&sheet, r("d").center(), r("b").center());
+        let highlight = stroked(shots.clone(), drop_ink);
+        assert_eq!(highlight.len(), 1, "hovering a topic paints the drop highlight instead of a line");
+        assert!(highlight[0].0 > 2., "the drop highlight is heavier than a normal border");
+        assert!((highlight[0].1.center() - live.iter().find(|x| x.0 == "b").unwrap().1.center()).length() <= 1.5);
+        assert!(highlight[0].1.height() > live.iter().find(|x| x.0 == "b").unwrap().1.height());
+        assert!(stroked(shots, ink).is_empty(), "a drop on a topic draws no insertion line");
+
+        // The mind map splits siblings into a right and a left lane; the gap inside the left lane
+        // reorders within that lane instead of jumping across the root.
+        let mut h = DragHarness::new(0);
+        let rects = h.rects(&sheet);
+        let r = |id: &str| rects.iter().find(|x| x.0 == id).unwrap().1;
+        assert!(r("d").center().x < r("a").center().x, "d is painted in the left lane");
+        assert!(r("d").center().y < r("c").center().y, "the left lane is painted bottom-up from the file");
+        // Dragging the top of the left lane below its sibling swaps them in the file, which paints
+        // them the other way round: the drop must follow the picture, not the file order.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("c").center().x, r("c").bottom() - 4.)),
+            vec![Action::Beside("d".into(), "c".into(), false)]
+        );
+    }
+
+    #[test]
+    fn reorder_target_steps_one_slot_inside_the_painted_lane() {
+        type Row=(String,Pos2,Option<(String,bool)>,Option<(String,bool)>);
+        let mind_map=json!({"rootTopic":{"id":"root","title":"Root","children":{"attached":[
+            {"id":"a","title":"Alpha"},{"id":"b","title":"Bravo"},
+            {"id":"c","title":"Charlie"},{"id":"d","title":"Delta"}]}}});
+        let ctx=egui::Context::default();
+        let scan=|sheet:&Value| -> Vec<Row> {
+            let mut rows:Vec<Row>=vec![];
+            let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(840.,560.))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let map=Map::build(ui.painter(),sheet,0,0);
+                    for n in map.nodes.iter().skip(1) {
+                        rows.push((n.id().to_owned(),n.rect.center(),map.reorder_target(n.id(),-1,true),map.reorder_target(n.id(),1,true)));
+                    }
+                });
+            });
+            rows
+        };
+        let rows=scan(&mind_map);
+        assert_eq!(rows.len(),4);
+        let plan=|rows:&Vec<Row>| rows.iter().map(|r|(r.0.clone(),r.2.clone().map(|t|t.0),r.3.clone().map(|t|t.0))).collect::<Vec<_>>();
+        let pos=|rows:&Vec<Row>,id:&str| rows.iter().find(|r|r.0==id).map(|r|r.1).unwrap_or(Pos2::ZERO);
+        let order=["a","b","c","d"];
+        let slot=|id:&str| order.iter().position(|x|*x==id).unwrap() as isize;
+        let (mut ups,mut downs)=(0,0);
+        for (id,_,up,down) in &rows {
+            if let Some((anchor,_))=up {
+                assert!(pos(&rows,anchor).y<pos(&rows,id).y,"{id}: 上移目标 {anchor} 并不在上方");
+                assert_eq!((slot(anchor)-slot(id)).abs(),1,"{id}: 上移目标 {anchor} 不是相邻同级");
+                ups+=1;
+            }
+            if let Some((anchor,_))=down {
+                assert!(pos(&rows,anchor).y>pos(&rows,id).y,"{id}: 下移目标 {anchor} 并不在下方");
+                assert_eq!((slot(anchor)-slot(id)).abs(),1,"{id}: 下移目标 {anchor} 不是相邻同级");
+                downs+=1;
+            }
+        }
+        // 右道自上而下 [a,b]，左道自上而下 [d,c]：每道只剩顶端不能上、底端不能下。
+        assert_eq!((ups,downs),(2,2),"{:?}",plan(&rows));
+        let side_by_side=json!({"rootTopic":{"id":"root","title":"Root","structureClass":"org.xmind.ui.org-chart.down","children":{"attached":[
+            {"id":"a","title":"Alpha"},{"id":"b","title":"Bravo"},{"id":"c","title":"Charlie"}]}}});
+        let rows=scan(&side_by_side);
+        assert!(rows.iter().all(|r|r.2.is_none()&&r.3.is_none()),"横向堆叠的布局不该提供上下换序: {:?}",plan(&rows));
+        let sideways=|sheet:&Value| -> Vec<(String,Option<String>,Option<String>)> {
+            let mut out=vec![];
+            let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(840.,560.))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let map=Map::build(ui.painter(),sheet,0,0);
+                    for n in map.nodes.iter().skip(1) {
+                        out.push((n.id().to_owned(),
+                            map.reorder_target(n.id(),-1,false).map(|t|t.0),
+                            map.reorder_target(n.id(),1,false).map(|t|t.0)));
+                    }
+                });
+            });
+            out
+        };
+        let rows=sideways(&side_by_side);
+        assert_eq!(rows,vec![
+            ("a".to_owned(),None,Some("b".to_owned())),
+            ("b".to_owned(),Some("a".to_owned()),Some("c".to_owned())),
+            ("c".to_owned(),Some("b".to_owned()),None),
+        ],"横向布局改用左右换序");
     }
     #[test]
     fn modifier_click_on_summary_bracket_extends_label_selection() {

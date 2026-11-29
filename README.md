@@ -35,7 +35,7 @@
 
 <p align="center">
   <img alt="MindCraft editor with unified 44pt toolbar, mind-map canvas, and 2-tab Format Inspector" src="docs/images/hero-editor.png" width="900"><br>
-  <sub>MindCraft v0.2.0 editor — 44pt unified toolbar, 30pt status bar, live canvas rendering, and 2-tab Format Inspector</sub>
+  <sub>MindCraft v0.2.1 editor — 44pt unified toolbar, 30pt status bar, live canvas rendering, and 2-tab Format Inspector</sub>
 </p>
 
 ---
@@ -71,7 +71,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 
 | Platform | Artifact | Notes |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon / `arm64`)** | [`MindCraft-0.2.0-macos-arm64.dmg`](https://github.com/gnawlrak/MindCraft/releases/latest) | Universal `.xmind` UTI association, adaptive Light/Dark icon, ~7.1 MB compressed DMG |
+| **macOS (Apple Silicon / `arm64`)** | [`MindCraft-0.2.1-macos-arm64.dmg`](https://github.com/gnawlrak/MindCraft/releases/latest) | Universal `.xmind` UTI association, adaptive Light/Dark icon, ~7.1 MB compressed DMG |
 | **Linux / Windows / Intel macOS** | Build from source | Compiles natively with `cargo build --release --locked` |
 
 > [!TIP]
@@ -114,7 +114,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# Run all 123 unit tests offline
+# Run all 128 unit tests offline
 cargo test --locked
 
 # Run optimized Release build

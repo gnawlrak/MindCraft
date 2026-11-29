@@ -10,6 +10,7 @@ mod library;
 mod macos_window;
 mod math;
 mod outliner;
+mod paths;
 mod pitch;
 mod recovery;
 mod settings;

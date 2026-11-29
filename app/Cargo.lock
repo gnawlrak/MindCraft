@@ -383,19 +383,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "branchbook"
-version = "0.2.0"
-dependencies = [
- "eframe",
- "image",
- "rfd",
- "serde_json",
- "time",
- "winit",
- "zip",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1622,6 +1609,19 @@ dependencies = [
  "log",
  "objc",
  "paste",
+]
+
+[[package]]
+name = "mindcraft"
+version = "0.2.1"
+dependencies = [
+ "eframe",
+ "image",
+ "rfd",
+ "serde_json",
+ "time",
+ "winit",
+ "zip",
 ]
 
 [[package]]
