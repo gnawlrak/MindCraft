@@ -4,6 +4,8 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
 ### Added
 - Sibling reordering in the canvas context menu: `上移` / `下移` (`⌥↑` / `⌥↓`) where a lane stacks downwards and `左移` / `右移` (`⌥←` / `⌥→`) where it stacks sideways, hidden automatically when the topic already sits at the edge of its lane (`Map::reorder_target`).
 
