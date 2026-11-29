@@ -4,9 +4,13 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Sibling reordering in the canvas context menu: `上移` / `下移` (`⌥↑` / `⌥↓`) where a lane stacks downwards and `左移` / `右移` (`⌥←` / `⌥→`) where it stacks sideways, hidden automatically when the topic already sits at the edge of its lane (`Map::reorder_target`).
+
 ### Changed
 - Crate renamed from `branchbook` to `mindcraft` (`app/Cargo.toml`, `app/Cargo.lock`); the user data folder is now `MindCraft/` and existing `Branchbook/` state (library index, recovery snapshots, custom markers) is migrated once on first launch (`app/src/paths.rs`).
-- Test counts in `README.md` and both atlas handoffs now match the real suite (125 tests).
+- `⌥↑` / `⌥↓` step exactly one slot inside the painted lane (`Map::reorder_target`, `Canvas::reorder_step`) instead of trusting radial navigation, so a topic can no longer be dropped across to the other side of a mind map.
+- Test counts in `README.md` and both atlas handoffs now match the real suite (127 tests).
 
 ### Fixed
 - Silenced the three `dead_code` warnings for `concentric_radius`, `window_corner_radius`, and `sidebar_corner_radius` with a documented `#[allow(dead_code)]` instead of deleting the live-NSWindow radius primitive.

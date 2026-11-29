@@ -9,6 +9,7 @@
 | Format Inspector (2-tab `样式`/`画布`) | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs` | `editor::format_sidebar::tests::*` |
 | Slide Sidebar & Pitch Mode | `slide_sidebar.rs`, `pitch.rs` | `editor::slide_sidebar::tests::*`, `pitch::tests::*` |
 | Outliner | `outliner.rs`, `editor.rs` | `editor::tests::outliner_indent_outdent_and_move_sibling_undo_cleanly` |
+| Sibling Reordering (右键 `上移`/`下移`, `⌥↑`/`⌥↓`) | `canvas.rs`, `navigation.rs`, `editor.rs` | `canvas::tests::reorder_target_steps_one_slot_inside_the_painted_lane`, `editor::tests::option_arrows_step_the_topic_inside_its_painted_lane` |
 | Gantt Chart (Real Calendar Dates) | `gantt.rs`, `task_sidebar.rs` | `gantt::tests::*`, `editor::task_sidebar::tests::*` |
 | Search & Replace | `search_sidebar.rs` | `editor::search_sidebar::tests::*` |
 | Settings Modal (macOS Left-Rail) | `settings.rs` | `settings::tests::*` |

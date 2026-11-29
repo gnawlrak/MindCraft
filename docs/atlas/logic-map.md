@@ -15,3 +15,9 @@
 - Unified Coral Red brand accent across `ChromePalette`, `LibraryPalette`, `SettingsModal`, `canvas::FOCUS`, `zones`, `gantt`, `topic_inspector`, and `map_inspector`:
   - Light: `#D9464E` (`rgb(217, 70, 78)`), soft tint `#FCECED` (`rgb(252, 236, 237)`).
   - Dark: `#EB5E66` (`rgb(235, 94, 102)`), soft tint `#422428` (`rgb(66, 36, 40)`).
+
+## Sibling Reordering
+- `Map::reorder_target(id, delta, vertical)` (`canvas.rs`) returns the topic one slot away in the order the lane is painted plus whether it sits after this one in the sheet's JSON order. It walks only siblings on the same side, reverses that walk for a mind map's left lane (`reversed_lane`), rejects summaries/callouts, and requires the target to be mostly along the requested axis — so sideways-stacked layouts answer `vertical = false`, not `true`.
+- `Canvas::reorder_step(sheet, id, Key::ArrowUp | Key::ArrowDown)` (`navigation.rs`) maps the arrow to `delta = ∓1`, builds the `Map`, and returns `Action::Beside(id, anchor, after)`.
+- `Editor::keys` sends `⌥↑` / `⌥↓` through `reorder_step` and leaves `⌥←` / `⌥→` on the spatial `sibling_in_direction` path.
+- The topic context menu offers the pair that matches the lane: `上移`/`下移` with `⌥↑`/`⌥↓`, or `左移`/`右移` with `⌥←`/`⌥→`; both items disappear at the lane edge.

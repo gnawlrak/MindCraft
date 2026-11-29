@@ -582,6 +582,28 @@ mod tests {
     }
 
     #[test]
+    fn option_arrows_step_the_topic_inside_its_painted_lane() {
+        let mut e = Editor::new(None, None);
+        e.root_mut()["children"] = json!({"attached":[
+            {"id":"a","title":"Alpha"},{"id":"b","title":"Bravo"},
+            {"id":"c","title":"Charlie"},{"id":"d","title":"Delta"}]});
+        let order=|e:&Editor| kids(e.root(),"attached").iter().map(|t| text(t,"id").to_owned()).collect::<Vec<_>>();
+        let step=|e:&mut Editor,id:&str,k:Key| { e.pick(id.to_owned()); dispatch(e,vec![key(k,egui::Modifiers::ALT)]); };
+        step(&mut e,"a",Key::ArrowDown);
+        assert_eq!(order(&e),["b","a","c","d"]);
+        step(&mut e,"a",Key::ArrowUp);
+        assert_eq!(order(&e),["a","b","c","d"]);
+        // 左道是 JSON 顺序的镜像：Delta 画在 Charlie 上方，所以向下走到 Charlie 的位置。
+        step(&mut e,"d",Key::ArrowDown);
+        assert_eq!(order(&e),["a","b","d","c"]);
+        step(&mut e,"d",Key::ArrowUp);
+        assert_eq!(order(&e),["a","b","c","d"]);
+        for (id,k) in [("a",Key::ArrowUp),("b",Key::ArrowDown),("c",Key::ArrowDown),("d",Key::ArrowUp)] {
+            let before=order(&e); step(&mut e,id,k);
+            assert_eq!(order(&e),before,"{id} 在道边不该再移动");
+        }
+    }
+    #[test]
     fn outliner_indent_outdent_and_move_sibling_undo_cleanly() {
         let mut e = Editor::new(None, None);
         let a = text(&kids(e.root(), "attached")[0], "id").to_owned();
@@ -2302,7 +2324,13 @@ impl Editor {
                              false,
                              true,
                          ) => self.extend_navigation(k),
-                        (Key::ArrowUp|Key::ArrowDown|Key::ArrowLeft|Key::ArrowRight,false,true,false) => {
+                        (Key::ArrowUp|Key::ArrowDown,false,true,false) => {
+                            let scoped=self.scoped_sheet();
+                            if let Some(action)=self.canvas.reorder_step(scoped.as_ref().unwrap_or(self.sheet()),&id,k) {
+                                self.apply(action);self.canvas.reveal_next(&id);
+                            }
+                        }
+                        (Key::ArrowLeft|Key::ArrowRight,false,true,false) => {
                             let scoped=self.scoped_sheet();
                             if let Some((anchor,after))=self.canvas.sibling_in_direction(scoped.as_ref().unwrap_or(self.sheet()),&id,k) {
                                 self.apply(Action::Beside(id.clone(),anchor,after));self.canvas.reveal_next(&id);

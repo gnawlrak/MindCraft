@@ -8,7 +8,7 @@
   4. Rebuilt Editor chrome as docked native panels: 44pt unified toolbar (with exposed Undo/Redo + segmented `导图 | 大纲 | 甘特图 | 演说` switcher), multi-tab strip below the toolbar, 280pt/276pt docked sidebars, and 28pt bottom status bar (fixing Outliner bottom occlusion).
   5. Updated Gantt axis headers from `D1/D2` to real calendar dates (`MM/DD` via `format_gantt_day`).
   6. De-homogenized Home (`library.rs`) into a full-height macOS sidebar + 52pt top action bar and Settings (`settings.rs`) into a macOS left-rail modal.
-- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **125 passed, 0 failed**.
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **127 passed, 0 failed**.
 - Verified `cargo check --release --manifest-path "app/Cargo.toml"`: **exit 0**.
 - Prepared `v0.2.0` release: bumped `Cargo.toml` / `Cargo.lock` / `Info.plist`, refreshed `docs/images/*.png`, updated `README.md` & `app/README.md`, and packaged `MindCraft-0.2.0-macos-arm64.dmg`.
 
@@ -19,5 +19,6 @@
 ## Post-release Drift Fixes
 - Crate renamed `branchbook` → `mindcraft`; user data moved from `Branchbook/` to `MindCraft/` with a one-time, non-destructive migration in `app/src/paths.rs` (renames the folder, falls back to copying `library.json`, `recovery/`, `markers/`; never clobbers existing data). The `.xmind` key `branchbookPalette` stays for document compatibility.
 - `CHANGELOG.md` gained `[Unreleased]` and `[0.2.0]` entries.
-- Test counts synced to 125 (`docs/atlas/dev-rules.md`, both handoffs, both READMEs).
+- Test counts synced to 127 (`docs/atlas/dev-rules.md`, both handoffs, both READMEs).
+- Added sibling reordering to the canvas context menu and made `⌥↑` / `⌥↓` a lane-bounded step (`Map::reorder_target`, `Canvas::reorder_step`).
 - Removed the stale `app/target/MindCraft-0.1.0-macos-arm64.dmg` and rewrote `capture/README.md`, which wrongly claimed `/Applications/Xmind.app` was an unanalysable folder.

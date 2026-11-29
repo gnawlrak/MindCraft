@@ -1,4 +1,4 @@
-use super::{Canvas, Map, View};
+use super::{Action, Canvas, Map, View};
 use eframe::egui::{Key, Rect, Vec2};
 use serde_json::Value;
 
@@ -26,6 +26,28 @@ impl Canvas {
         };
         if let Some(ctx)=&self.measure_ctx {resolve(ctx)} else {
             let mut result=None;let _=eframe::egui::Context::default().run(Default::default(),|ctx|result=resolve(ctx));result
+        }
+    }
+    /// Reorder the topic one slot in the direction the arrow points, following the order the
+    /// map is painted: a mind map's left lane runs bottom-up, so "up" walks the sheet's JSON
+    /// order backwards there. A radial neighbour is deliberately not used here — crossing
+    /// lanes would drop the topic at a distant slot instead of the next one.
+    pub fn reorder_step(&self, sheet: &Value, id: &str, key: Key) -> Option<Action> {
+        let delta = match key {
+            Key::ArrowUp => -1,
+            Key::ArrowDown => 1,
+            _ => return None,
+        };
+        let vertical = true;
+        let resolve = |ctx: &eframe::egui::Context| {
+            let map = Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette);
+            map.reorder_target(id, delta, vertical)
+                .map(|(anchor, after)| Action::Beside(id.to_owned(), anchor, after))
+        };
+        if let Some(ctx) = &self.measure_ctx { resolve(ctx) } else {
+            let mut result = None;
+            let _ = eframe::egui::Context::default().run(Default::default(), |ctx| result = resolve(ctx));
+            result
         }
     }
     pub fn arrow_target(&mut self, sheet: &Value, id: &str, key: Key) -> Option<String> {
