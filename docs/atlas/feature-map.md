@@ -10,6 +10,7 @@
 | Slide Sidebar & Pitch Mode | `slide_sidebar.rs`, `pitch.rs` | `editor::slide_sidebar::tests::*`, `pitch::tests::*` |
 | Outliner | `outliner.rs`, `editor.rs` | `editor::tests::outliner_indent_outdent_and_move_sibling_undo_cleanly` |
 | Sibling Reordering (右键 `上移`/`下移`, `⌥↑`/`⌥↓`) | `canvas.rs`, `navigation.rs`, `editor.rs` | `canvas::tests::reorder_target_steps_one_slot_inside_the_painted_lane`, `editor::tests::option_arrows_step_the_topic_inside_its_painted_lane` |
+| Drag Reordering (gap band, near-miss guard, edge auto-scroll) | `canvas.rs` | `canvas::tests::dropping_between_siblings_reorders_and_a_near_miss_does_not_detach` |
 | Gantt Chart (Real Calendar Dates) | `gantt.rs`, `task_sidebar.rs` | `gantt::tests::*`, `editor::task_sidebar::tests::*` |
 | Search & Replace | `search_sidebar.rs` | `editor::search_sidebar::tests::*` |
 | Settings Modal (macOS Left-Rail) | `settings.rs` | `settings::tests::*` |

@@ -10,9 +10,11 @@ All notable changes to MindCraft will be documented in this file.
 ### Changed
 - Crate renamed from `branchbook` to `mindcraft` (`app/Cargo.toml`, `app/Cargo.lock`); the user data folder is now `MindCraft/` and existing `Branchbook/` state (library index, recovery snapshots, custom markers) is migrated once on first launch (`app/src/paths.rs`).
 - `⌥↑` / `⌥↓` step exactly one slot inside the painted lane (`Map::reorder_target`, `Canvas::reorder_step`) instead of trusting radial navigation, so a topic can no longer be dropped across to the other side of a mind map.
-- Test counts in `README.md` and both atlas handoffs now match the real suite (127 tests).
+- Test counts in `README.md` and both atlas handoffs now match the real suite (128 tests).
+- Drag and drop inside a lane now reorders: the whole gap between two stacked siblings is a drop band, a topic can no longer be turned into a floating topic by a near miss, the canvas auto-scrolls near its edges while dragging, and a drag starts after 4pt instead of 2pt so a click never nudges a branch.
 
 ### Fixed
+- Dragging a branch into the gap between two siblings used to emit `Action::Detach` — the branch was torn out as a floating topic instead of reordered, because the insertion test only accepted an 8pt halo around a topic plus its 25% edge. The gap band (`Map` hit → nearest same-column sibling, ±24pt horizontally) now emits `Action::Beside`, and `Detach` needs 28pt of clearance from every topic.
 - Silenced the three `dead_code` warnings for `concentric_radius`, `window_corner_radius`, and `sidebar_corner_radius` with a documented `#[allow(dead_code)]` instead of deleting the live-NSWindow radius primitive.
 
 ## [0.2.0] - 2026-11-29

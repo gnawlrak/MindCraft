@@ -981,7 +981,7 @@ impl Canvas {
         if ui.input(|i|i.key_pressed(egui::Key::Escape) || !i.focused) {self.cancel_drag();}
         let (summary_outlines,summary_hover)=self.summary_controls(ui,&map,view,selected_ids,area,
             response.contains_pointer() && !self.drag_cancelled && self.drag.is_none() && !self.panning && edit.is_none(),&mut actions);
-        let topic_lift = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().zip(pointer).is_some_and(|(start,now)| (now-start).abs().max_elem()>2.));
+        let topic_lift = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().zip(pointer).is_some_and(|(start,now)| (now-start).abs().max_elem()>4.));
         let pan_drag = response.drag_started_by(middle)
             || response.drag_started_by(egui::PointerButton::Secondary)
             || (topic_lift && ui.input(|s| s.key_down(egui::Key::Space)));
@@ -1024,6 +1024,17 @@ impl Canvas {
         }
         let mut target = None;
         let mut insertion = None;
+        if self.drag.is_some() {
+            if let Some(pt) = pointer.filter(|pt| area.contains(*pt)) {
+                let edge = 46.0;
+                let pull = |d: f32| if d < edge { (1. - d/edge).powi(2) * 9. } else { 0. };
+                let drift = vec2(pull(pt.x - area.left()) - pull(area.right() - pt.x), pull(pt.y - area.top()) - pull(area.bottom() - pt.y));
+                if drift != vec2(0., 0.) {
+                    self.pan += drift;
+                    view.origin = area.center() + self.pan;
+                }
+            }
+        }
         if let (Some((id, offset)), Some(pt)) = (&self.drag, pointer) {
             if let Some(i) = map.nodes.iter().position(|n| n.id()==id) {
                 let end = map.nodes[i].end;
@@ -1033,17 +1044,36 @@ impl Canvas {
                 let floating_free=map.nodes[i].parent.is_none() && sheet["floatingTopicFlexible"]==true;
                 let free = shift || pin || main_free || floating_free;
                 if area.contains(pt) && !free {
-                    target = map.hit(world,i..end).filter(|&j|!contains_topic(map.nodes[i].data,map.nodes[j].id()));
-                    let near = target.or_else(|| map.nodes.iter().enumerate().rev().find(|(j,n)|
-                        !(i..end).contains(j) && n.rect.expand2(vec2(2.,8.)).contains(world) && !contains_topic(map.nodes[i].data,n.id())).map(|(j,_)|j));
-                    if let Some(j) = near {
-                        let n=&map.nodes[j];
-                        if n.parent.is_some() && !n.summary && (world.y-n.rect.center().y).abs() >= n.rect.height()*0.25 {
-                            insertion=Some((j,world.y>n.rect.center().y));target=None;
+                    // Over a topic: its middle reparents, its top/bottom quarter reorders next to it.
+                    // Between topics: the whole gap belongs to the nearer sibling, so a drop in the
+                    // middle of the gap reorders instead of tearing the branch out as a floating topic.
+                    if let Some(j) = map.hit(world,i..end).filter(|&j|!contains_topic(map.nodes[i].data,map.nodes[j].id())) {
+                        let n = &map.nodes[j];
+                        if n.parent.is_some() && !n.summary && !n.callout && (world.y-n.rect.center().y).abs() >= n.rect.height()*0.25 {
+                            insertion = Some((j,world.y>n.rect.center().y));
+                        } else {
+                            target = Some(j);
+                        }
+                    } else {
+                        let pad = 24.0/view.z;
+                        let mut best: Option<(f32,usize)> = None;
+                        for (j,n) in map.nodes.iter().enumerate() {
+                            if (i..end).contains(&j) || n.parent.is_none() || n.summary || n.callout {continue;}
+                            if contains_topic(map.nodes[i].data,n.id()) {continue;}
+                            let reach = n.rect.height().max(24.) + pad;
+                            let band = Rect::from_min_max(pos2(n.rect.left()-pad,n.rect.center().y-reach),pos2(n.rect.right()+pad,n.rect.center().y+reach));
+                            if !band.contains(world) {continue;}
+                            let d = (world.y-n.rect.center().y).abs();
+                            if best.is_none_or(|(closest,_)| d < closest) {best=Some((d,j));}
+                        }
+                        if let Some((_,j)) = best {
+                            insertion = Some((j,world.y>map.nodes[j].rect.center().y));
                         }
                     }
                 }
-                let inside_source = map.nodes[i..end].iter().any(|n|n.rect.expand(2.).contains(world));
+                // Only a drop that is clearly away from every topic turns a branch into a floating one;
+                // a near miss snaps back instead of detaching the branch.
+                let clear = map.nodes.iter().enumerate().all(|(j,n)| (i..end).contains(&j) || !n.rect.expand(28.).contains(world));
                 let mut center = world + *offset;
                 // Free-moving topics clear occupied bounds unless layering is enabled.
                 if (main_free || floating_free) && sheet["topicOverlapping"]!="overlap" {
@@ -1068,7 +1098,7 @@ impl Canvas {
                         actions.push(Action::Beside(id.clone(),n.id().into(),after));
                     }
                     else if let Some(t) = target { actions.push(Action::Reparent(id.clone(),map.nodes[t].id().into())); }
-                    else if free || !inside_source || map.nodes[i].parent.is_none() {actions.push(Action::Detach(id.clone(),center.x,center.y));}
+                    else if free || clear || map.nodes[i].parent.is_none() {actions.push(Action::Detach(id.clone(),center.x,center.y));}
                     if copy && actions.len()>previous {let drop=actions.pop().unwrap();actions.push(Action::CopyDrop(id.clone(),Box::new(drop)));}
                 }
             }
@@ -2073,6 +2103,126 @@ mod tests {
             }
             assert_eq!(frame(vec![button(to,false)]).1,expected.map(|(a,b)|Action::ResizeSummary("label".into(),a,b)).into_iter().collect::<Vec<_>>());
     }
+    struct DragHarness { ctx: egui::Context, c: Canvas, doc: Document }
+    impl DragHarness {
+        fn new(layout: usize) -> Self {
+            Self { ctx: egui::Context::default(), c: Canvas { layout, ..Canvas::default() }, doc: Document::blank() }
+        }
+        fn frame(&mut self, sheet: &Value, events: Vec<egui::Event>) -> (Vec<Action>, Vec<(String, Rect)>, Vec<(Color, f32, Rect)>) {
+            let mut edit = None;
+            let mut actions = vec![];
+            let mut rects = vec![];
+            let mut strokes = vec![];
+            let doc = &self.doc;
+            let c = &mut self.c;
+            let output = self.ctx.clone().run(
+                egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(840., 560.))), ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let center = ui.available_rect_before_wrap().center();
+                        actions = c.show(ui, sheet, "a", &mut edit, doc);
+                        let map = Map::build(ui.painter(), sheet, c.layout, 0);
+                        let view = View { origin: center + c.pan, z: c.zoom };
+                        for n in map.nodes.iter().skip(1) {
+                            rects.push((n.id().to_owned(), view.rect(n.rect)));
+                        }
+                    });
+                },
+            );
+            fn walk(shape: &egui::Shape, out: &mut Vec<(Color, f32, Rect)>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => for shape in shapes { walk(shape, out) },
+                    egui::Shape::Rect(r) => if r.stroke.width > 0. { out.push((r.stroke.color, r.stroke.width, r.rect)); },
+                    egui::Shape::LineSegment { points, stroke } => out.push((stroke.color, stroke.width, Rect::from_two_pos(points[0], points[1]))),
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes { walk(&clipped.shape, &mut strokes); }
+            (actions, rects, strokes)
+        }
+        fn rects(&mut self, sheet: &Value) -> Vec<(String, Rect)> { self.frame(sheet, vec![]).1 }
+        fn drag(&mut self, sheet: &Value, from: Pos2, to: Pos2) -> Vec<Action> {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.c.cancel_drag();
+            self.frame(sheet, vec![egui::Event::PointerMoved(from), press(from, true)]);
+            self.frame(sheet, vec![egui::Event::PointerMoved(to)]);
+            self.frame(sheet, vec![press(to, false)]).0
+        }
+        fn drop_frame(&mut self, sheet: &Value, from: Pos2, to: Pos2) -> (Vec<(String, Rect)>, Vec<(Color, f32, Rect)>) {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.c.cancel_drag();
+            self.frame(sheet, vec![egui::Event::PointerMoved(from), press(from, true)]);
+            let (_, rects, strokes) = self.frame(sheet, vec![egui::Event::PointerMoved(to)]);
+            // Release so the next drag starts from a clean pointer state.
+            self.frame(sheet, vec![press(to, false)]);
+            (rects, strokes)
+        }
+    }
+
+    #[test]
+    fn dropping_between_siblings_reorders_and_a_near_miss_does_not_detach() {
+        let sheet = json!({"id":"gap","rootTopic":{"id":"root","title":"Root","children":{"attached":[
+            {"id":"a","title":"Alpha"},{"id":"b","title":"Bravo"},
+            {"id":"c","title":"Charlie"},{"id":"d","title":"Delta"}]}}});
+        let mut h = DragHarness::new(1);
+        let rects = h.rects(&sheet);
+        let r = |id: &str| rects.iter().find(|x| x.0 == id).unwrap().1;
+        // The gap between two stacked siblings is the whole band between them: dropping there reorders,
+        // and the branch is never torn out as a floating topic.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("a").center().x, r("a").top() - 5.)),
+            vec![Action::Beside("d".into(), "a".into(), false)]
+        );
+        assert_eq!(
+            h.drag(&sheet, r("a").center(), pos2(r("d").center().x, r("d").bottom() + 5.)),
+            vec![Action::Beside("a".into(), "d".into(), true)]
+        );
+        // The middle of a gap, nowhere near a topic edge, is still an insertion.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("b").center().x, (r("a").bottom() + r("b").top()) / 2.)),
+            vec![Action::Beside("d".into(), "a".into(), true)]
+        );
+        // Dropping on a topic still reparents, and only real empty canvas floats the branch.
+        assert_eq!(h.drag(&sheet, r("d").center(), r("b").center()), vec![Action::Reparent("d".into(), "b".into())]);
+        assert!(matches!(
+            h.drag(&sheet, r("d").center(), pos2(770., 520.)).as_slice(),
+            [Action::Detach(id, _, _)] if id == "d"
+        ));
+        // The drop affordances are painted, not only computed: a blue line in the gap, the teal
+        // drop highlight on the topic that would become the new parent.
+        let ink = Color::from_rgb(43, 104, 191);
+        let drop_ink = Color::from_rgb(9, 134, 106);
+        let stroked = |shots: Vec<(Color, f32, Rect)>, color: Color| shots.into_iter().filter(|(c, _, _)| *c == color).map(|(_, w, r)| (w, r)).collect::<Vec<_>>();
+        let (live, shots) = h.drop_frame(&sheet, r("d").center(), pos2(r("a").center().x, r("a").top() - 5.));
+        let at = |id: &str| live.iter().find(|x| x.0 == id).unwrap().1;
+        let gap_line = stroked(shots, ink);
+        assert_eq!(gap_line.len(), 1, "a gap drop paints exactly one insertion line");
+        assert!((gap_line[0].0 - 2.).abs() < 0.01);
+        assert!((gap_line[0].1.top() - (at("a").top() - 3.)).abs() <= 1.5);
+        assert!((gap_line[0].1.width() - at("a").width()).abs() <= 1.5);
+        let (live, shots) = h.drop_frame(&sheet, r("d").center(), r("b").center());
+        let highlight = stroked(shots.clone(), drop_ink);
+        assert_eq!(highlight.len(), 1, "hovering a topic paints the drop highlight instead of a line");
+        assert!(highlight[0].0 > 2., "the drop highlight is heavier than a normal border");
+        assert!((highlight[0].1.center() - live.iter().find(|x| x.0 == "b").unwrap().1.center()).length() <= 1.5);
+        assert!(highlight[0].1.height() > live.iter().find(|x| x.0 == "b").unwrap().1.height());
+        assert!(stroked(shots, ink).is_empty(), "a drop on a topic draws no insertion line");
+
+        // The mind map splits siblings into a right and a left lane; the gap inside the left lane
+        // reorders within that lane instead of jumping across the root.
+        let mut h = DragHarness::new(0);
+        let rects = h.rects(&sheet);
+        let r = |id: &str| rects.iter().find(|x| x.0 == id).unwrap().1;
+        assert!(r("d").center().x < r("a").center().x, "d is painted in the left lane");
+        assert!(r("d").center().y < r("c").center().y, "the left lane is painted bottom-up from the file");
+        // Dragging the top of the left lane below its sibling swaps them in the file, which paints
+        // them the other way round: the drop must follow the picture, not the file order.
+        assert_eq!(
+            h.drag(&sheet, r("d").center(), pos2(r("c").center().x, r("c").bottom() - 4.)),
+            vec![Action::Beside("d".into(), "c".into(), false)]
+        );
+    }
+
     #[test]
     fn reorder_target_steps_one_slot_inside_the_painted_lane() {
         type Row=(String,Pos2,Option<(String,bool)>,Option<(String,bool)>);
