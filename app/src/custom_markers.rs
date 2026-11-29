@@ -52,9 +52,7 @@ fn app_root(isolated:bool)->Option<PathBuf>{
     if cfg!(test) {return None;}
     if let Some(path)=std::env::var_os("MINDCRAFT_MARKER_LIBRARY"){return Some(PathBuf::from(path)).filter(|p|p.is_absolute());}
     if isolated{return None;}
-    let home=||std::env::var_os("HOME").map(PathBuf::from);
-    let base=if cfg!(target_os="macos"){home()?.join("Library/Application Support")}else if cfg!(windows){PathBuf::from(std::env::var_os("LOCALAPPDATA")?)}else{std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(||home().map(|h|h.join(".local/share")))?};
-    Some(base.join("Branchbook/markers"))
+    crate::paths::subdir("markers")
 }
 fn empty_index()->Value{json!({"version":1,"groups":[],"markers":{}})}
 fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64}

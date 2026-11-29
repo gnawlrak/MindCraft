@@ -73,14 +73,20 @@ static WINDOW_CORNER_RADIUS: AtomicU32 = AtomicU32::new(
     if cfg!(target_os = "macos") { 16.0_f32 } else { 10.0_f32 }.to_bits(),
 );
 
+// Kept as a design primitive: `WINDOW_CORNER_RADIUS` is refreshed from the live
+// NSWindow (see `patch_traffic_lights`), so a future concentric inset can use the
+// real radius without re-plumbing. Nothing consumes it today.
+#[allow(dead_code)]
 pub fn concentric_radius(outer_window_radius: f32, inset: f32) -> f32 {
     (outer_window_radius - inset).clamp(6.0, 20.0)
 }
 
+#[allow(dead_code)]
 pub fn window_corner_radius() -> f32 {
     f32::from_bits(WINDOW_CORNER_RADIUS.load(Ordering::Relaxed))
 }
 
+#[allow(dead_code)]
 pub fn sidebar_corner_radius(inset: f32) -> f32 {
     concentric_radius(window_corner_radius(), inset)
 }

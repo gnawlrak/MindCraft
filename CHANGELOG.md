@@ -2,6 +2,32 @@
 
 All notable changes to MindCraft will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Crate renamed from `branchbook` to `mindcraft` (`app/Cargo.toml`, `app/Cargo.lock`); the user data folder is now `MindCraft/` and existing `Branchbook/` state (library index, recovery snapshots, custom markers) is migrated once on first launch (`app/src/paths.rs`).
+- Test counts in `README.md` and both atlas handoffs now match the real suite (125 tests).
+
+### Fixed
+- Silenced the three `dead_code` warnings for `concentric_radius`, `window_corner_radius`, and `sidebar_corner_radius` with a documented `#[allow(dead_code)]` instead of deleting the live-NSWindow radius primitive.
+
+## [0.2.0] - 2026-11-29
+
+### Added
+- macOS native chrome redesign: traffic lights aligned at `TRAFFIC_LIGHT_CENTER_Y = 22.0` inside a 44pt unified toolbar, full-size content view, and no title bar.
+- Unified Coral Red brand accent (`#D9464E` light / `#EB5E66` dark) across the interface, library, settings, canvas, zones, inspectors, and Gantt.
+- Docked editor panels: multi-tab strip below the toolbar, 280pt / 276pt sidebars, and a 28pt status bar (no more Outliner bottom occlusion).
+- Home screen rebuilt with a full-height macOS sidebar, a 52pt action bar, and live thumbnails on recent cards; Settings became a left-rail modal.
+- English `docs/atlas/` (index, architecture, logic map, feature map, dev rules, handoff) and six refreshed screenshots in `docs/images/`.
+
+### Changed
+- Split `Panel::Slide` out of `Panel::Format`, leaving Format as a two-tab (`样式` | `画布`) inspector.
+- Gantt axis headers show real calendar dates (`MM/DD`) instead of `D1`/`D2` placeholders.
+- `README.md` and `app/README.md` rewritten around the v0.2.0 brand and feature set.
+
+### Fixed
+- Outliner bottom row was occluded by the window edge in narrow layouts.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added

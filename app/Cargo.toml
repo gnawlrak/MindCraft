@@ -1,5 +1,5 @@
 [package]
-name = "branchbook"
+name = "mindcraft"
 version = "0.2.0"
 edition = "2021"
 description = "Fast, pure-local Rust desktop mind-mapping app compatible with .xmind"

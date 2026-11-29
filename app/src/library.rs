@@ -2,7 +2,7 @@ use crate::settings::{self, AppSettings};
 use crate::templates::{self, Category};
 use eframe::egui::{self, *};
 use serde_json::{json, Value};
-use std::{collections::{BTreeSet, HashMap}, env, fs, io::{self, Cursor, Read, Write}, path::{Path, PathBuf}, sync::mpsc};
+use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Cursor, Read, Write}, path::{Path, PathBuf}, sync::mpsc};
 
 const MAX_FILES: usize = 48;
 
@@ -98,11 +98,7 @@ pub struct Library {
 }
 
 fn store_path() -> Option<PathBuf> {
-    let home = || env::var_os("HOME").map(PathBuf::from);
-    let dir = if cfg!(target_os="macos") { home()?.join("Library/Application Support") }
-        else if cfg!(windows) { PathBuf::from(env::var_os("LOCALAPPDATA")?) }
-        else { env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home().map(|p| p.join(".local/share")))? };
-    Some(dir.join("Branchbook/library.json"))
+    crate::paths::data_dir().map(|dir| dir.join("library.json"))
 }
 
 impl Default for Library { fn default() -> Self { Self::load(store_path()) } }
@@ -588,7 +584,7 @@ mod tests {
     #[test]
     fn recent_favorite_round_trip_and_embedded_png() {
         let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir=env::temp_dir().join(format!("branchbook-library-test-{}-{nonce}",std::process::id()));fs::create_dir(&dir).unwrap();
+        let dir=std::env::temp_dir().join(format!("mindcraft-library-test-{}-{nonce}",std::process::id()));fs::create_dir(&dir).unwrap();
         let path=dir.join("fixture.xmind");let store=Some(dir.join("library.json"));
         let mut png=Cursor::new(Vec::new());image::RgbaImage::from_pixel(2,1,image::Rgba([19,23,28,255])).write_to(&mut png,image::ImageFormat::Png).unwrap();
         let mut zip=zip::ZipWriter::new(fs::File::create(&path).unwrap());zip.start_file("Thumbnails/thumbnail.png",zip::write::SimpleFileOptions::default()).unwrap();zip.write_all(png.get_ref()).unwrap();zip.finish().unwrap();
