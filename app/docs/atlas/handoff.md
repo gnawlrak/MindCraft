@@ -23,3 +23,9 @@
 - **M3（多级目录与双向 Markdown 同步）**：Home 侧边栏支持本地多级目录树挂载与面包屑导航；外部 `.md` 文件双向实时同步（`md_sync.rs`，保留 YAML frontmatter、1 秒外部变更轮询与冲突弹窗）。
 - **M4（内联富文本与跨平台对齐）**：主题内联富文本语法（`==高亮==`、`**加粗**`、`*斜体*`、`~~删除线~~`、`` `代码` ``、`{#hex|颜色}`）与备注面板 Markdown 实时预览（`rich_text.rs`）；修复 Windows / Linux 布局与快捷键差异，补齐 `.github/workflows/{ci,release}.yml` 跨平台构建与发布流水线。
 - **发布与本地安装**：PR #7 合入 `main`（`9a712fb`），发布 `v0.3.0`（build 5）及 `MindCraft-0.3.0-macos-arm64.dmg`；本地 `main` 已同步且 `163 passed; 0 failed`，`/Applications/MindCraft.app` 已就地更新至 `0.3.0`（build 5）。
+
+## 灵活自由主题开关上移到工具栏（最新）
+- `灵活自由主题`（`floatingTopicFlexible`）现在在 44pt 工具栏 `自由模式` 旁有独立开关（Lucide `move`，`\u{e124}`），画布检查器里的同名开关继续有效；两者读同一 sheet 键，不会出现状态漂移。
+- 切换时由 `Editor::toggle_floating_flexible()`（`map_inspector.rs`）写入 `true` / 删除键值，并调用 `Editor::notice()` 记录 `(文案, Instant)`；`Editor::canvas_notice()` 在工具栏下方绘制珊瑚色描边的警告条（`注意` 标题 + 说明 + 关闭按钮），停留 9 秒——没有复用底部 3 秒 toast，因为这条开关改变的是主题能落在哪。
+- 验证：`cargo test --locked` **164 passed, 0 failed**（`interface::chrome_tests::the_flexible_floating_toggle_sits_in_the_toolbar_and_warns_when_flipped` 对删按钮、改标题、删后果描述三种变异均失败）；`cargo clippy --all-targets` 0 errors。
+- 证据：`app/shots/polish/toolbar-{off,on}.png`（关闭 / 开启态）、`app/shots/polish/toolbar-notice{,-on}.png`（警告条两种文案）。

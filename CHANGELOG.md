@@ -4,6 +4,9 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `灵活自由主题` is a toolbar switch next to `自由模式` (the four-way arrow). Turning it on or off raises a warning band under the toolbar — coral border, `注意` heading, dismissible, nine seconds — that spells out what changes: floating topics stop being pushed clear of the other topics, so a drag can leave them on any spot and on top of something else. The canvas inspector row of the same name keeps working and stays in sync, because both read `floatingTopicFlexible` off the sheet.
+
 ### Changed
 - `手绘风格` is now drawn in world space: branches take three inked passes whose wobble comes from a stable per-topic seed, and topic borders are resampled and nudged along their own normal — the sketch therefore looks the same at 25 % and at 400 % instead of re-rolling as you zoom, and reads as pen on paper rather than a compressed bitmap.
 - `渐细分支` is a real wedge: the curve is sampled in world space, the width follows a `(1-t)^1.4` ramp from `1.9×` to `0.14×` of the line width, and the band is filled as a triangle-strip mesh — `convex_polygon` used to triangulate the concave band into blobs.

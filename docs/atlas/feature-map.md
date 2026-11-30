@@ -7,7 +7,7 @@
 | Bidirectional Markdown Sync | `md_sync.rs`, `editor.rs`, `interface.rs` | `md_sync::tests::frontmatter_round_trip_and_bidirectional_write_and_external_reload` |
 | Topic Inline Rich Text & Markdown Notes Preview | `rich_text.rs`, `canvas.rs`, `topic_inspector.rs`, `interface.rs` | `rich_text::tests::*` |
 | Multi-Tab & Global Shortcuts | `workspace.rs` | `workspace::tests::command_shortcuts_switch_and_close_tabs` |
-| Editor 44pt Toolbar, 28pt Status Bar & Sidebars | `interface.rs`, `editor.rs` | `interface::chrome_tests::*` |
+| Editor 44pt Toolbar (incl. `自由模式` + `灵活自由主题` switches with warning band), 28pt Status Bar & Sidebars | `interface.rs`, `editor.rs`, `map_inspector.rs` | `interface::chrome_tests::*` |
 | Mind Map Canvas, Layout Cache & Layouts | `canvas.rs`, `layouts.rs`, `navigation.rs`, `zones.rs` | `canvas::tests::*` (`layout_cache_hits_*`, `drag_preview_*`, `large_3000_node_*`), `layouts::tests::*`, `editor::zones::tests::*` |
 | Format Inspector (2-tab `样式`/`画布`) & Font Catalog | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs`, `fonts.rs` | `editor::format_sidebar::tests::*`, `fonts::tests::*` |
 | Branch Styles (5 line shapes × 7 arrow ends × 6 line patterns) | `canvas.rs` (`branch_rail`, `draw_endpoint`, `patterned_line`, `dashed_polyline`), `format_sidebar.rs`, `topic_inspector.rs`, `export.rs` | `canvas::tests::every_branch_option_in_the_inspector_is_handled_by_the_painter`, `canvas::tests::dash_patterns_keep_their_own_rhythm`, `canvas::tests::bracket_rail_sits_next_to_the_parent_and_siblings_share_it` |

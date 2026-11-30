@@ -85,3 +85,9 @@
 - `主题层叠` is wired into layout: `settle_overlapping_topics()` pushes overlapping floating topics apart vertically (subtree included) unless `topicOverlapping == "overlap"`; the drag preview shares `settle_rect`, so preview and landing agree.
 - Evidence: `app/shots/polish/{before,after}-{hand-drawn,tapered,overlap-off,overlap-on}.png`, `app/shots/polish/VERIFICATION.md`.
 - Verified `cargo test --locked`: **163 passed, 0 failed**; `cargo clippy --all-targets` 0 errors.
+
+## Flexible Floating Topic Toggle (latest)
+- `灵活自由主题` (`floatingTopicFlexible`) has a toolbar switch next to `自由模式` (Lucide `move`, `\u{e124}`); the canvas inspector row still works, and both read the same sheet key, so they cannot drift.
+- Flipping it writes `true` / removes the key through `Editor::toggle_floating_flexible()` (`map_inspector.rs`) and raises a nine-second warning band: `Editor::notice()` stores `(text, Instant)` in `Editor::notice`, `Editor::canvas_notice()` paints it under the toolbar with a coral border, `注意` heading and a dismiss button. The three-second bottom toast is deliberately not reused — this switch changes where topics may land, so the sentence has to stay readable.
+- Verified `cargo test --locked`: **164 passed, 0 failed** (`interface::chrome_tests::the_flexible_floating_toggle_sits_in_the_toolbar_and_warns_when_flipped` also fails when the button is removed, when the banner heading changes, or when the wording loses its consequence clause); `cargo clippy --all-targets` 0 errors.
+- Evidence: `app/shots/polish/toolbar-{off,on}.png` (switch inactive / active), `app/shots/polish/toolbar-notice{,-on}.png` (warning band, off→on and on→off wording).

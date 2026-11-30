@@ -186,6 +186,22 @@ fn map_swatch(ui: &mut Ui, label: &str, current: Color32) -> Option<String> {
 }
 
 impl Editor {
+    /// Toolbar entry point for the canvas switch of the same name, so the two
+    /// stay one piece of state: both read `floatingTopicFlexible` off the sheet.
+    pub(crate) fn toggle_floating_flexible(&mut self) {
+        let on = self.sheet()["floatingTopicFlexible"] != json!(true);
+        self.map_set_attr("floatingTopicFlexible", if on { json!(true) } else { Value::Null });
+        self.notice(if on {
+            "灵活自由主题已开启：浮动主题不再自动避让树上的其他主题，拖动过之后可以停在任意位置，也可能与别的主题叠在一起；随时再点一次即可恢复自动避让。"
+        } else {
+            "灵活自由主题已关闭：浮动主题恢复自动避让，拖动后不会再与其他主题重叠。"
+        });
+    }
+
+    pub(crate) fn floating_flexible(&self) -> bool {
+        self.sheet()["floatingTopicFlexible"] == json!(true)
+    }
+
     fn map_set_attr(&mut self, key: &str, value: Value) {
         if self.sheet()[key] == value {
             return;

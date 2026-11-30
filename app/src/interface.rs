@@ -509,6 +509,94 @@ mod chrome_tests {
     }
 
     #[test]
+    fn the_flexible_floating_toggle_sits_in_the_toolbar_and_warns_when_flipped() {
+        let ctx = Context::default();
+        style(&ctx);
+        let mut editor = Editor::new(None, None);
+        fn frame(ctx: &Context, ed: &mut Editor, events: Vec<Event>) -> FullOutput {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 460.))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                ed.command_bar(ctx);
+                ed.canvas_notice(ctx);
+                ed.footer(ctx);
+                CentralPanel::default().show(ctx, |ui| {
+                    ui.allocate_response(ui.available_size(), Sense::click_and_drag());
+                });
+            })
+        }
+        let glyph = |out: &FullOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == "\u{e124}" => Some(t.pos + t.galley.size() * 0.5),
+                    _ => None,
+                })
+                .expect("the toolbar must carry the flexible-floating toggle")
+        };
+        assert!(!editor.floating_flexible());
+        for _ in 0..3 {
+            let _ = frame(&ctx, &mut editor, vec![]);
+        }
+        let at = glyph(&frame(&ctx, &mut editor, vec![]));
+        assert!(at.y < 44., "the toggle belongs in the 44pt toolbar, got {at:?}");
+        for down in [true, false] {
+            let _ = frame(
+                &ctx,
+                &mut editor,
+                vec![
+                    Event::PointerMoved(at),
+                    Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed: down,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(editor.floating_flexible(), "clicking the toolbar toggle must switch it on");
+        assert_eq!(editor.doc.sheets[0]["floatingTopicFlexible"], serde_json::json!(true));
+        let on = frame(&ctx, &mut editor, vec![]);
+        let texts: Vec<String> = on
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == "注意"), "no warning heading after switching on: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("不再自动避让")),
+            "the warning has to say what stops happening: {texts:?}"
+        );
+
+        for down in [true, false] {
+            let _ = frame(
+                &ctx,
+                &mut editor,
+                vec![
+                    Event::PointerMoved(at),
+                    Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed: down,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(!editor.floating_flexible(), "the same click must switch it back off");
+        assert!(editor.doc.sheets[0]["floatingTopicFlexible"].is_null());
+        let (off, _) = editor.notice.clone().expect("closing warns as well");
+        assert!(off.contains("恢复自动避让"), "{off}");
+    }
+
+    #[test]
     fn pill_tool_and_insert_hover_radius_matches_capsule_container() {
         let ctx = Context::default();
         style(&ctx);
@@ -728,6 +816,15 @@ impl Editor {
                                 } else {
                                     self.freeform_warn_open = true;
                                 }
+                            }
+                            let flexible = self.floating_flexible();
+                            let flex_tip = if flexible {
+                                "灵活自由主题：开｜浮动主题可停在任意位置，可能重叠（点击关闭自动避让）"
+                            } else {
+                                "灵活自由主题：关｜浮动主题自动避让（点击允许自由摆放）"
+                            };
+                            if tool(ui, '\u{e124}', "", flex_tip, flexible, true).clicked() {
+                                self.toggle_floating_flexible();
                             }
                         });
                     });
@@ -1059,6 +1156,44 @@ pub(crate) fn set_window_title(ctx: &Context, title: String) {
 }
 
 impl Editor {
+    /// The warning band under the toolbar: canvas switches that change where
+    /// topics may land deserve a sentence, not a three-second toast.
+    fn canvas_notice(&mut self, ctx: &Context) {
+        let Some((text, at)) = self.notice.clone() else { return };
+        if at.elapsed() >= std::time::Duration::from_secs(9) {
+            self.notice = None;
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        let p = ChromePalette::new(self.dark_mode);
+        let mut dismiss = false;
+        Area::new(Id::new("canvas-notice"))
+            .anchor(Align2::CENTER_TOP, [0., 56.])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                Frame::popup(ui.style())
+                    .stroke(Stroke::new(1.0_f32, p.acc))
+                    .corner_radius(10)
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width(430.);
+                                ui.label(RichText::new("注意").size(12.5).strong().color(p.acc));
+                                ui.add_space(3.);
+                                ui.label(RichText::new(&text).size(12.5));
+                            });
+                            if ui.small_button("×").clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+        if dismiss {
+            self.notice = None;
+        }
+    }
+
     pub(crate) fn update_workspace(&mut self, ctx: &Context, tab_bar: impl FnOnce(&Context)) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
@@ -1202,6 +1337,7 @@ impl Editor {
                     });
                 });
         }
+        self.canvas_notice(ctx);
         self.maybe_autosave();
         self.finish_frame(ctx);
         if let Some((ext_text, mtime, hash)) = self.md_conflict.clone() {

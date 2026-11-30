@@ -39,7 +39,7 @@ Update only the affected atlas sections after verified code or project-state cha
 
 ## 3. Build, Test & Packaging Commands
 
-- **Unit tests (all 163 must pass without skipped assertions)**:
+- **Unit tests (all 164 must pass without skipped assertions)**:
   ```zsh
   cargo test --locked --manifest-path "app/Cargo.toml"
   ```

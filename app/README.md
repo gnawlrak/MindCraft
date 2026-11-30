@@ -109,7 +109,7 @@
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# 运行全部 163 项单元测试
+# 运行全部 164 项单元测试
 cargo test --locked
 
 # 运行 Release 版本
