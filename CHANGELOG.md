@@ -14,6 +14,7 @@ All notable changes to MindCraft will be documented in this file.
 
 ### Fixed
 - The fading end of a hand-drawn branch no longer produces a `NaN` vertex: `sin(pi)` is a hair below zero in `f32`, so the taper is clamped before its square root.
+- Rendered images obey their size budget on every platform. `ceil(bounds * scale)` came back one pixel over the requested `max_dim` on x86 (the multiply contracts into an FMA, aarch64 does not), so a 480 px thumbnail was 481 px wide on Windows. The fitted size is now clamped to the bound; scenes large enough to hit the deliberate 0.25 scale floor still render larger rather than being crushed.
 
 ## [0.3.0] - 2026-11-30
 

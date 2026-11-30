@@ -2356,7 +2356,6 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         bounds = Rect::from_center_size(Pos2::ZERO, vec2(400., 240.));
     }
     bounds = bounds.expand(24.);
-    eprintln!("PROBE scene nodes={} first_w={:.1} bounds={:.1}x{:.1}", map.nodes.len(), map.nodes.first().map(|n| n.rect.width()).unwrap_or(-1.), bounds.width(), bounds.height());
     if std::env::var_os("MINDCRAFT_EXPORT_PROBE").is_some() {
         let sample = p.layout("城市漫步".to_owned(), egui::FontId::proportional(13.0), egui::Color32::WHITE, f32::INFINITY);
         eprintln!("PROBE scene nodes={} first_w={:.1} cjk_w={:.1} bounds={:.1}x{:.1}", map.nodes.len(), map.nodes.first().map(|n| n.rect.width()).unwrap_or(-1.), sample.size().x, bounds.width(), bounds.height());
@@ -2447,9 +2446,16 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
 pub(crate) fn export_shapes_ex(ctx: &egui::Context, sheet: &Value, _doc: &Document, layout: usize, palette: usize, max_dim: f32, desired_scale: f32, transparent_bg: bool) -> (Vec<egui::epaint::ClippedShape>, u32, u32, Color) {
     let scene = export_scene(ctx, sheet, layout, palette);
     let b = scene.bounds;
-    let scale = desired_scale.min(max_dim / b.width().max(1.)).min(max_dim / b.height().max(1.)).max(0.25);
-    let w = (b.width() * scale).ceil().max(1.) as u32;
-    let h = (b.height() * scale).ceil().max(1.) as u32;
+    let fit = desired_scale.min(max_dim / b.width().max(1.)).min(max_dim / b.height().max(1.));
+    let scale = fit.max(0.25);
+    // When the scene fits inside `max_dim`, the long side must land on it exactly. Multiplying
+    // back out is not bit-exact (x86 contracts the multiply into an FMA, aarch64 does not), so
+    // `ceil` could overshoot by a pixel and hand back an image one pixel over the requested
+    // bound. Only clamp in that case: the 0.25 floor below deliberately renders huge scenes
+    // larger than `max_dim` rather than crushing them into illegible pixels.
+    let limit = if scale > fit { u32::MAX } else { max_dim.max(1.) as u32 };
+    let w = ((b.width() * scale).ceil().max(1.) as u32).min(limit);
+    let h = ((b.height() * scale).ceil().max(1.) as u32).min(limit);
     let out_rect = Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32));
     let view = View { origin: pos2(-b.left() * scale, -b.top() * scale), z: scale };
     let frame = if transparent_bg { egui::Frame::NONE } else { egui::Frame::NONE.fill(scene.paper) };
