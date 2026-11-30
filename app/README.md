@@ -34,7 +34,7 @@
 
 <p align="center">
   <img alt="MindCraft 编辑器主界面" src="../docs/images/hero-editor.png" width="900"><br>
-  <sub>MindCraft v0.2.2 编辑器 —— 44pt 统一顶栏、30pt 停靠状态栏、实时画布渲染与双标签页格式检查器</sub>
+  <sub>MindCraft v0.3.0 编辑器 —— 44pt 统一顶栏、30pt 停靠状态栏、实时画布渲染与双标签页格式检查器</sub>
 </p>
 
 ---
@@ -50,6 +50,10 @@
 - **原生 macOS 体验**：`44pt` 统一顶栏（红绿灯等距居中 + 撤销/重做外露）、多标签工作区（`⌘T` / `⌘W` / `⌘1~9`）、macOS 左侧栏风格设置弹窗（`⌘,`）、全高首页双栏工作台、访达双击 `.xmind` 直接打开（`kAEOpenDocuments`）、系统符号字体回退（`⇧`/`⌥`/`⌘`）、定时自动保存与异常退出恢复。
 
 ---
+
+- **自由模式（`.mindcraft`）**：工具栏一键切换为自由画布，任意拖拽主题。自由模式无法保存/导出兼容 Xmind 的 `.xmind`（切换前明确警告），默认保存为自有 `.mindcraft` 格式；可随时切回树形自动排版且不丢内容。
+- **Markdown 双向同步**：直接打开 `.md`，保留 YAML frontmatter，`⌘S` 原地回写，外部编辑器修改自动热刷新；标题支持行内富文本（`==高亮==`、`**加粗**`、`` `代码` ``、`{#D9464E|红字}`），备注支持 Markdown 预览。
+- **本地文件夹库与批量导出**：挂载本地多级文件夹（面包屑导航），多选导图批量导出 PDF / PNG / SVG / Markdown；PDF 为真矢量多页（中文轮廓化、可自动展开折叠分支），Markdown 导出自动提取图片。
 
 ## 界面预览
 
@@ -68,7 +72,7 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.2.2-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
+前往 [GitHub Releases](https://github.com/gnawlrak/MindCraft/releases/latest) 下载 `MindCraft-0.3.0-macos-arm64.dmg`，打开后将 `MindCraft.app` 拖入「应用程序」文件夹。
 
 > [!TIP]
 > **未签名 / 自签名提示**：由于当前版本未使用 Apple Developer ID 证书公证，首次打开若遇到 macOS「无法验证开发者」提示，在终端执行一次以下命令即可正常打开：
@@ -105,7 +109,7 @@
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# 运行全部 144 项单元测试
+# 运行全部 158 项单元测试
 cargo test --locked
 
 # 运行 Release 版本

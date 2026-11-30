@@ -4,6 +4,17 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- Layout cache: the mind-map layout is built once per document/style change instead of every frame (large maps stay smooth while panning and zooming).
+- True-vector multi-page PDF export (outlined Latin/CJK text, alpha, images), `导出全部画布为 PDF…`, auto-expand folded branches on export, Markdown export with extracted images, and batch export from the Home library.
+- Freeform Mode with an explicit `.xmind` incompatibility warning and the native `.mindcraft` format.
+- Enhanced relationships: curve/straight/elbow routing, line patterns, independent start/end arrows, flip and reset.
+- Local multi-level folder library with breadcrumbs; two-way Markdown sync (frontmatter-preserving, external-change reload with conflict prompt).
+- Inline rich text in topic titles and a Markdown notes preview.
+- Windows/Linux layout & shortcut-hint parity; CI on macOS/Ubuntu/Windows and a tag-triggered release workflow.
+
 ## [0.2.2] - 2026-11-30
 
 ### Changed
