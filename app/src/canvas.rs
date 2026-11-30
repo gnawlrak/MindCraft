@@ -363,12 +363,8 @@ impl Node {
         job.halign = self.align;
         job.wrap.max_width = self.wrap*z;
         let title:std::borrow::Cow<'_,str>=match self.transform.as_str() {"uppercase"=>self.title().to_uppercase().into(),"lowercase"=>self.title().to_lowercase().into(),_=>self.title().into()};
-        if let Some(cjk_fam) = cjk_override {
-            let mut start=0; let mut prev=false;
-            let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=cjk_fam.clone();}job.append(s,0.,f);};
-            for (i,c) in title.char_indices() {let next=matches!(c as u32,0x3000..=0x30ff|0x3400..=0x9fff|0xac00..=0xd7af|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x3134f);if i>0 && next!=prev {append(&mut job,&title[start..i],prev);start=i;}prev=next;}
-            append(&mut job,&title[start..],prev);
-        } else {job.append(&title,0.,format);}
+        let dark_bg = self.fill.a() > 128 && (0.299 * self.fill.r() as f32 + 0.587 * self.fill.g() as f32 + 0.114 * self.fill.b() as f32) < 96.0;
+        crate::rich_text::append_to_layout_job(&mut job, &title, &format, cjk_override.as_ref(), dark_bg);
         p.layout_job(job)
     }
 }
@@ -2249,13 +2245,13 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         let galley = n.galley(&p, 1.);
         let mut wrapped_lines: Vec<String> = galley.rows.iter().map(|r| r.text().to_owned()).collect();
         if wrapped_lines.is_empty() {
-            wrapped_lines.push(n.title().to_owned());
+            wrapped_lines.push(crate::rich_text::strip_inline_markup(n.title()));
         }
         let image_member = n.image.as_ref().map(|im| im.member.clone());
         let image_slot = n.image.as_ref().map(|im| im.split(n.rect.shrink2(n.pad), 1.).0);
         ExportNode {
             rect: n.rect,
-            title: n.title().to_owned(),
+            title: crate::rich_text::strip_inline_markup(n.title()),
             wrapped_lines,
             shape: n.shape.clone(),
             fill: n.fill,

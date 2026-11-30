@@ -67,8 +67,9 @@
 - **A2.4 Home Batch Export (`library.rs`, `workspace.rs`, `export.rs`)**: Added `批量导出` mode in `Library` (`PDF` / `PNG` / `SVG` / `MD` to chosen folder via `batch_export_files`).
 - Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **152 passed, 0 failed**; `cargo check --release` exit 0.
 
-## Agreed M1–M4 Roadmap
-- **M1 (Done on `feat/m1-perf-and-export`)**: A1 Layout Cache + A2 Painless Export Suite.
-- **M2 (Next)**: C4 Freeform Mode toggle with explicit warning (cannot export `.xmind`; defaults to `.mindcraft` format, switchable back to tree layout without losing node data) + B2 Enhanced relationship routing/controls.
-- **M3**: A3 Local multi-level folder library + A4 Bidirectional real-time `.md` editing.
-- **M4**: B1 Topic inline rich text & Markdown notes + B3 Windows/Linux desktop parity.
+## Agreed M1–M4 Roadmap (All Completed on `feat/m1-perf-and-export`)
+- **M1 (`feat(m1)`)**: A1 Layout Cache (`canvas.rs`, `navigation.rs`, `fonts.rs`) + A2 Painless Export Suite (`pdf_export.rs` multi-page vector PDF, `export_expand_folded`, `to_markdown_with_assets`, Home `batch_mode`).
+- **M2 (`feat(m2)`)**: C4 Freeform Mode toggle with explicit warning (refuses `.xmind`, defaults to `.mindcraft`, reversible to Tree mode) + B2 Enhanced relationship routing (`curve`/`straight`/`elbow`, patterns, dual arrows, flip/reset).
+- **M3 (`feat(m3)`)**: A3 Local multi-level folder library (`mounted_folders`, tree sidebar, breadcrumbs) + A4 Bidirectional real-time `.md` editing (`md_sync.rs`, frontmatter preservation, 1s external polling + conflict dialog).
+- **M4 (`feat(m4)`)**: B1 Topic inline rich text (`rich_text.rs`) & Markdown notes preview (`Panel::Notes`) + B3 Windows/Linux desktop parity & cross-platform CI/Release workflows (`.github/workflows/{ci,release}.yml`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **158 passed, 0 failed**; `cargo check --release` exit 0.

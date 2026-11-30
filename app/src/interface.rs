@@ -79,6 +79,9 @@ impl ChromePalette {
 fn icons() -> FontFamily {
     FontFamily::Name("lucide".into())
 }
+pub(crate) fn shortcut(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { other }
+}
 pub(crate) fn font_definitions() -> FontDefinitions {
     static FONTS: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
     FONTS
@@ -736,7 +739,7 @@ impl Editor {
                 ui.scope_builder(UiBuilder::new().max_rect(right_rect), |ui| {
                     ui.spacing_mut().item_spacing = vec2(2., 0.);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if tool(ui, '\u{e157}', "", "偏好设置 (⌘,)", false, true).clicked() {
+                        if tool(ui, '\u{e157}', "", &format!("偏好设置 ({})", shortcut("⌘,", "Ctrl+,")), false, true).clicked() {
                             ctx.data_mut(|d| d.insert_temp(Id::new("open-settings"), true));
                         }
                         for (panel, glyph, name) in [(Panel::Format, '\u{e435}', "格式"), (Panel::Markers, '\u{e167}', "标记与贴纸")] {
@@ -1002,8 +1005,38 @@ impl Editor {
                             });
                         }
                         Panel::Notes => {
-                            ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));
-                            if ui.button("完成").clicked() { self.apply_field(); }
+                            if self.field == "备注" {
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_label(!self.notes_preview, "编辑").clicked() {
+                                        self.notes_preview = false;
+                                    }
+                                    if ui.selectable_label(self.notes_preview, "Markdown 预览").clicked() {
+                                        self.notes_preview = true;
+                                    }
+                                });
+                                ui.add_space(4.);
+                                if self.notes_preview {
+                                    ScrollArea::vertical().id_salt("notes-md-preview").max_height(260.).show(ui, |ui| {
+                                        crate::rich_text::render_markdown_notes(ui, &self.draft, self.dark_mode);
+                                    });
+                                    ui.add_space(6.);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("返回编辑").clicked() { self.notes_preview = false; }
+                                        if ui.button("完成").clicked() { self.apply_field(); }
+                                    });
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        for (label, tok) in [("标题", "\n# 标题\n"), ("列表", "\n- "), ("代码", "\n```\n\n```\n"), ("高亮", "==重点==")] {
+                                            if ui.small_button(label).clicked() { self.draft.push_str(tok); }
+                                        }
+                                    });
+                                    ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(8));
+                                    if ui.button("完成").clicked() { self.apply_field(); }
+                                }
+                            } else {
+                                ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));
+                                if ui.button("完成").clicked() { self.apply_field(); }
+                            }
                         }
                         Panel::None => (),
                     }

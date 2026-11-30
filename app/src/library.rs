@@ -345,8 +345,8 @@ impl Library {
         let footer = side.bottom() - 44.;
         let resume = footer - 36.;
 
-        // Brand identity below the 44pt traffic-light zone
-        let brand_rect = Rect::from_min_size(pos2(left + 6., side.top() + 50.), vec2(26., 26.));
+        let brand_top = if cfg!(target_os = "macos") { 50. } else { 14. };
+        let brand_rect = Rect::from_min_size(pos2(left + 6., side.top() + brand_top), vec2(26., 26.));
         ui.painter().rect_filled(brand_rect, 7., pal.accent);
         crate::interface::paint_centered(
             ui.painter(),
@@ -357,7 +357,7 @@ impl Library {
         text_left(ui, pos2(brand_rect.right() + 9., brand_rect.center().y - 6.), crate::APP_NAME, 13.5, pal.text, true);
         text_left(ui, pos2(brand_rect.right() + 9., brand_rect.center().y + 8.), "本地原生导图", 10.5, pal.muted, false);
 
-        let scroll = Rect::from_min_max(pos2(left, side.top() + 90.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 6.));
+        let scroll = Rect::from_min_max(pos2(left, side.top() + brand_top + 40.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 6.));
         ui.scope_builder(UiBuilder::new().max_rect(scroll), |ui| {
             ScrollArea::vertical().id_salt("library-navigation").show(ui, |ui| {
                 let shift = if self.expanded { 0. } else { 36. };
@@ -470,16 +470,18 @@ impl Library {
         CentralPanel::default().frame(Frame::new().fill(pal.bg)).show(ctx, |ui| {
             let bounds = ui.max_rect(); let side_w = 228.;
             let side = Rect::from_min_max(bounds.min, pos2(bounds.left() + side_w, bounds.bottom()));
-            let drag_side = Rect::from_min_max(pos2(84.0, side.top()), pos2(side.right(), side.top() + 44.0));
-            if ui.interact(drag_side, ui.id().with("home-drag-side"), Sense::drag()).drag_started_by(PointerButton::Primary) {
-                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            if cfg!(target_os = "macos") {
+                let drag_side = Rect::from_min_max(pos2(84.0, side.top()), pos2(side.right(), side.top() + 44.0));
+                if ui.interact(drag_side, ui.id().with("home-drag-side"), Sense::drag()).drag_started_by(PointerButton::Primary) {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
             }
             choice = self.sidebar(ui, side, can_resume, pal);
 
             let x = side.right() + 24.; let right = bounds.right() - 24.; let top = bounds.top();
             let topbar_h = 52.0;
             ui.painter().hline(side.right()..=bounds.right(), top + topbar_h, Stroke::new(1_f32, pal.line));
-            if !self.searching {
+            if cfg!(target_os = "macos") && !self.searching {
                 let drag_top = Rect::from_min_max(pos2(side.right(), top), pos2((right - 160.0).max(side.right()), top + topbar_h));
                 if ui.interact(drag_top, ui.id().with("home-drag-top"), Sense::drag()).drag_started_by(PointerButton::Primary) {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);

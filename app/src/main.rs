@@ -16,6 +16,7 @@ mod paths;
 mod pdf_export;
 mod pitch;
 mod recovery;
+mod rich_text;
 mod settings;
 mod structures;
 mod templates;
