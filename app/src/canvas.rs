@@ -59,6 +59,9 @@ pub struct Canvas {
     pub(crate) highlight_ids: Option<std::collections::HashSet<String>>,
     pub wheel_zoom: bool,
     pub show_quick_add: bool,
+    layout_cache: Option<LayoutCache>,
+    #[cfg(test)]
+    pub(crate) layout_builds: usize,
 }
 
 impl Default for Canvas {
@@ -66,8 +69,77 @@ impl Default for Canvas {
         Self { inspector_sample:None, inspector_widths:HashMap::new(), zoom: 1., pan: Vec2::ZERO, layout: 0, palette: 0, center_on:None, keyboard_reveal: None, sheet: None,
             pending_fit: true, drag: None, summary_grab:None, marquee: None, selected_rel: None, rel_grab: None, panning: false, drag_cancelled:false, menu: (None, Pos2::ZERO), editing: None,
             title_composing: false, save_after_edit: None, typed_replacement: false, measure_ctx: None, images: Default::default(), highlight_ids: None,
-            wheel_zoom: false, show_quick_add: true }
+            wheel_zoom: false, show_quick_add: true, layout_cache: None, #[cfg(test)] layout_builds: 0 }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LayoutCacheKey {
+    sheet_hash: u64,
+    layout: usize,
+    palette: usize,
+    dark_paper: bool,
+    font_gen: u64,
+    ppp_bits: u32,
+}
+
+struct LayoutCache {
+    key: LayoutCacheKey,
+    map: Map,
+}
+
+fn fnv1a_step(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn hash_value_into(v: &Value, mut h: u64) -> u64 {
+    match v {
+        Value::Null => fnv1a_step(h, &[0]),
+        Value::Bool(b) => fnv1a_step(h, &[1, u8::from(*b)]),
+        Value::Number(n) => {
+            h = fnv1a_step(h, &[2]);
+            if let Some(i) = n.as_i64() {
+                fnv1a_step(h, &i.to_le_bytes())
+            } else if let Some(u) = n.as_u64() {
+                fnv1a_step(h, &u.to_le_bytes())
+            } else if let Some(f) = n.as_f64() {
+                fnv1a_step(h, &f.to_bits().to_le_bytes())
+            } else {
+                h
+            }
+        }
+        Value::String(s) => {
+            h = fnv1a_step(h, &[3]);
+            h = fnv1a_step(h, &(s.len() as u64).to_le_bytes());
+            fnv1a_step(h, s.as_bytes())
+        }
+        Value::Array(arr) => {
+            h = fnv1a_step(h, &[4]);
+            h = fnv1a_step(h, &(arr.len() as u64).to_le_bytes());
+            for item in arr {
+                h = hash_value_into(item, h);
+            }
+            h
+        }
+        Value::Object(obj) => {
+            h = fnv1a_step(h, &[5]);
+            h = fnv1a_step(h, &(obj.len() as u64).to_le_bytes());
+            for (k, val) in obj {
+                h = fnv1a_step(h, &(k.len() as u64).to_le_bytes());
+                h = fnv1a_step(h, k.as_bytes());
+                h = hash_value_into(val, h);
+            }
+            h
+        }
+    }
+}
+
+fn hash_value(v: &Value) -> u64 {
+    hash_value_into(v, 0xcbf29ce484222325)
 }
 
 const INK: Color = Color::from_rgb(42, 44, 51);
@@ -135,27 +207,27 @@ fn task_label(v: &Value) -> Option<&'static str> {
             .find_map(|e|state(field(&e["content"],"status"))))
 }
 
-struct TopicImage<'a> { member: &'a str, align: &'a str, size: Vec2 }
-impl<'a> TopicImage<'a> {
-    fn from_topic(v: &'a Value) -> Option<Self> {
+struct TopicImage { member: String, align: String, size: Vec2 }
+impl TopicImage {
+    fn from_topic(v: &Value) -> Option<Self> {
         let img = &v["image"];
-        let member = Document::image_member(field(img,"src"))?;
+        let member = Document::image_member(field(img,"src"))?.to_owned();
         let size = match (img["width"].as_f64(), img["height"].as_f64()) {
             (Some(w), Some(h)) if w.is_finite() && h.is_finite() && w>0. && h>0. => {
                 let scale = (192./w).min(128./h).min(1.);
                 vec2((w*scale).max(1.) as f32, (h*scale).max(1.) as f32)
             }, _ => vec2(112.,76.),
         };
-        Some(Self {member, align:field(img,"align"), size})
+        Some(Self {member, align:field(img,"align").to_owned(), size})
     }
-    fn horizontal(&self) -> bool {matches!(self.align,"left"|"right")}
+    fn horizontal(&self) -> bool {matches!(self.align.as_str(),"left"|"right")}
     fn combined(&self, text:Vec2) -> Vec2 {
         if self.horizontal(){vec2(self.size.x+8.+text.x,self.size.y.max(text.y))}
         else {vec2(self.size.x.max(text.x),self.size.y+8.+text.y)}
     }
     fn split(&self, mut content:Rect, z:f32) -> (Rect,Rect) {
         let size=self.size*z;
-        let c=match self.align {
+        let c=match self.align.as_str() {
             "left"=>{let x=content.left()+size.x*0.5;content.min.x+=size.x+8.*z;pos2(x,content.center().y)},
             "right"=>{let x=content.right()-size.x*0.5;content.max.x-=size.x+8.*z;pos2(x,content.center().y)},
             "bottom"=>{let y=content.bottom()-size.y*0.5;content.max.y-=size.y+8.*z;pos2(content.center().x,y)},
@@ -184,9 +256,6 @@ fn foreground(c: Color) -> Color {
 fn field<'a>(v: &'a Value, key: &str) -> &'a str { v[key].as_str().unwrap_or("") }
 fn children<'a>(v: &'a Value, kind: &str) -> &'a [Value] {
     v["children"][kind].as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-fn contains_topic(v:&Value,id:&str) -> bool {
-    field(v,"id")==id || ["attached","detached","summary"].iter().any(|kind| children(v,kind).iter().any(|k|contains_topic(k,id)))
 }
 fn point(v: &Value) -> Option<Pos2> {
     let p = pos2(v["x"].as_f64()? as f32, v["y"].as_f64()? as f32);
@@ -247,26 +316,28 @@ fn child_range(text: &str, count: usize) -> Option<RangeInclusive<usize>> {
     (a <= b && b < count).then_some(a..=b)
 }
 
-struct Summary<'a> { index: usize, range: RangeInclusive<usize>, data: &'a Value }
+struct Summary { index: usize, range: RangeInclusive<usize>, stroke: Stroke }
 
-struct Node<'a> {
-    data: &'a Value, parent: Option<usize>, kids: Vec<usize>, end: usize,
+struct Node {
+    id: String, raw_title: String, folded: bool, can_fold: bool, has_position: bool,
+    markers: Vec<String>, detached_owner: Option<usize>,
+    parent: Option<usize>, kids: Vec<usize>, end: usize,
     side: f32, depth: usize, accent: Color, fill: Color, rect: Rect, span: f32,
-    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_font: &'a str,
-    image: Option<TopicImage<'a>>,
-    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, font_family: &'a str,
-    align: egui::Align, transform:&'a str, endpoint:&'a str, shape: &'a str, line_class: &'a str, line_pattern: &'a str,
-    border_pattern: &'a str, compact: bool, classic: bool, line: Stroke, border: Stroke,
-    summary: bool, summaries: Vec<Summary<'a>>,
+    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_font: String,
+    image: Option<TopicImage>,
+    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, font_family: String,
+    align: egui::Align, transform: String, endpoint: String, shape: String, line_class: String, line_pattern: String,
+    border_pattern: String, compact: bool, classic: bool, line: Stroke, border: Stroke,
+    summary: bool, summaries: Vec<Summary>,
     callout: bool, callouts: Vec<usize>,
-    href: &'a str, equation: Option<String>, has_attachment: bool,
+    href: String, equation: Option<String>, has_attachment: bool,
     structure: LayoutKind, subtree_w: f32,
 }
-impl Node<'_> {
-    fn id(&self) -> &str { field(self.data, "id") }
-    fn title(&self) -> &str { self.data["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("未命名主题") }
-    fn folded(&self) -> bool { self.data["branch"] == "folded" }
-    fn can_fold(&self) -> bool { !children(self.data, "attached").is_empty() || !children(self.data, "detached").is_empty() }
+impl Node {
+    fn id(&self) -> &str { &self.id }
+    fn title(&self) -> &str { if self.raw_title.is_empty() { "未命名主题" } else { &self.raw_title } }
+    fn folded(&self) -> bool { self.folded }
+    fn can_fold(&self) -> bool { self.can_fold }
     fn badge(&self) -> Pos2 { self.rect.center() + vec2(self.side * (self.rect.width()*0.5 + 10.), 0.) }
     fn gap(&self) -> f32 {
         (match (self.classic,self.depth) {(true,0)=>56.,(true,_)=>6.,(false,0)=>35.,_=>13.}) * if self.compact {0.55} else {1.}
@@ -274,10 +345,10 @@ impl Node<'_> {
     fn anchor_y(&self) -> f32 { if self.shape=="underline" {self.rect.bottom()} else {self.rect.center().y} }
 
     fn galley(&self, p: &Painter, z: f32) -> Arc<egui::Galley> {
-        let primary_family = crate::fonts::ensure_family(p.ctx(), self.font_family)
+        let primary_family = crate::fonts::ensure_family(p.ctx(), &self.font_family)
             .unwrap_or(egui::FontFamily::Proportional);
         let cjk_override = if !self.cjk_font.is_empty() {
-            crate::fonts::ensure_family(p.ctx(), self.cjk_font)
+            crate::fonts::ensure_family(p.ctx(), &self.cjk_font)
         } else {
             None
         };
@@ -290,7 +361,7 @@ impl Node<'_> {
         let mut job = egui::text::LayoutJob::default();
         job.halign = self.align;
         job.wrap.max_width = self.wrap*z;
-        let title:std::borrow::Cow<'_,str>=match self.transform {"uppercase"=>self.title().to_uppercase().into(),"lowercase"=>self.title().to_lowercase().into(),_=>self.title().into()};
+        let title:std::borrow::Cow<'_,str>=match self.transform.as_str() {"uppercase"=>self.title().to_uppercase().into(),"lowercase"=>self.title().to_lowercase().into(),_=>self.title().into()};
         if let Some(cjk_fam) = cjk_override {
             let mut start=0; let mut prev=false;
             let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=cjk_fam.clone();}job.append(s,0.,f);};
@@ -301,12 +372,16 @@ impl Node<'_> {
     }
 }
 
-struct Map<'a> { nodes: Vec<Node<'a>>, layout: usize, colors: Vec<Color>, floats: Vec<&'a Value>, theme: &'a Value, sheet:&'a Value, cjk_font:&'a str, compact: bool, classic: bool, dark_paper: bool }
-impl<'a> Map<'a> {
-    fn build(p: &Painter, sheet: &'a Value, layout: usize, palette: usize) -> Self {
+struct Map {
+    nodes: Vec<Node>, layout: usize, colors: Vec<Color>, cjk_font: String,
+    compact: bool, classic: bool, dark_paper: bool, tapered: bool, hand_drawn: bool,
+    boundaries: Vec<Boundary>, cached_bounds: Rect, id_index: HashMap<String, usize>,
+}
+impl Map {
+    fn build(p: &Painter, sheet: &Value, layout: usize, palette: usize) -> Self {
         Self::build_with_theme(p, sheet, layout, palette, false)
     }
-    fn build_with_theme(p: &Painter, sheet: &'a Value, layout: usize, palette: usize, dark_paper: bool) -> Self {
+    fn build_with_theme(p: &Painter, sheet: &Value, layout: usize, palette: usize, dark_paper: bool) -> Self {
         let theme = &sheet["theme"];
         let map_style = Style::new(theme,"map",sheet);
         let mut colors: Vec<_> = map_style.text("multi-line-colors").split_whitespace().filter_map(|s|Color::from_hex(s).ok()).collect();
@@ -315,39 +390,69 @@ impl<'a> Map<'a> {
         if colors.is_empty() {colors.extend(PALETTES[palette % PALETTES.len()].map(rgb));}
         let classic = palette==0 && sheet["branchbookPalette"].is_null() && !has_colors
             && !["centralTopic","mainTopic","subTopic","floatingTopic"].iter().any(|role| theme[*role]["properties"].is_object());
-        let cjk_font = map_style.text("cjk-font-family");
-        let mut m = Self {nodes: vec![], layout, colors, floats: vec![], theme,sheet,cjk_font,compact: sheet["compactLayoutModeLevel"]=="Second",classic,dark_paper};
+        let cjk_font = map_style.text("cjk-font-family").to_owned();
+        let tapered = sheet["style"]["properties"]["line-tapered"] == "tapered";
+        let hand_drawn = sheet["mindcraftHandDrawn"] == true;
+        let mut m = Self {
+            nodes: vec![], layout, colors, cjk_font, compact: sheet["compactLayoutModeLevel"]=="Second", classic, dark_paper,
+            tapered, hand_drawn, boundaries: vec![], cached_bounds: Rect::NOTHING, id_index: HashMap::new(),
+        };
         let root = &sheet["rootTopic"];
         if !root.is_object() {return m;}
-        m.collect(p, root, None, 0, 1., INK, "centralTopic");
+        let mut raw_nodes: Vec<&Value> = Vec::new();
+        let mut floats: Vec<(Option<usize>, &Value)> = Vec::new();
+        m.collect(p, sheet, theme, root, None, None, 0, 1., INK, "centralTopic", &mut raw_nodes, &mut floats);
         let uniform=Style::new(theme,"centralTopic",root).text("alignment-by-level")=="actived";
         if uniform {m.equal_widths(0);}
-        m.place(0, Pos2::ZERO);
-        let mut bottom = m.bounds().bottom();
+        m.place(0, Pos2::ZERO, &raw_nodes);
+        let mut bottom = m.nodes.iter().fold(Rect::NOTHING, |b,n| b.union(n.rect.expand(if n.folded(){18.}else{4.}))).bottom();
         let mut i = 0;
-        while i < m.floats.len() {
-            let v = m.floats[i];
-            let n = m.collect(p, v, None, 1, if layout == 2 {-1.} else {1.}, m.colors[i%m.colors.len()], "floatingTopic");
+        while i < floats.len() {
+            let (owner, v) = floats[i];
+            let n = m.collect(p, sheet, theme, v, None, owner, 1, if layout == 2 {-1.} else {1.}, m.colors[i%m.colors.len()], "floatingTopic", &mut raw_nodes, &mut floats);
             if uniform {m.equal_widths(n);}
             bottom += 54. + m.nodes[n].span * 0.5;
-            m.place(n, pos2(0., bottom));
+            m.place(n, pos2(0., bottom), &raw_nodes);
             bottom += m.nodes[n].span * 0.5;
             i += 1;
         }
+        for (idx, node) in m.nodes.iter().enumerate() {
+            if !node.id.is_empty() {
+                m.id_index.insert(node.id.clone(), idx);
+            }
+        }
+        m.boundaries = m.compute_boundaries(p, theme, &raw_nodes);
+        m.cached_bounds = m.nodes.iter().fold(Rect::NOTHING, |b,n| b.union(n.rect.expand(if n.folded(){18.}else{4.})));
         m
+    }
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.id_index.get(id).copied()
+    }
+    fn contains_descendant(&self, ancestor: usize, candidate: usize) -> bool {
+        if (ancestor..self.nodes[ancestor].end).contains(&candidate) {
+            return true;
+        }
+        let mut cur = candidate;
+        while let Some(p) = self.nodes[cur].parent.or(self.nodes[cur].detached_owner) {
+            if p == ancestor {
+                return true;
+            }
+            cur = p;
+        }
+        false
     }
     fn equal_widths(&mut self,start:usize) {
         let nodes=&mut self.nodes[start..];let mut widths=Vec::<f32>::new();
         for n in nodes.iter() {if widths.len()<=n.depth {widths.resize(n.depth+1,0.);}widths[n.depth]=widths[n.depth].max(n.rect.width());}
         for n in nodes {n.rect.set_width(widths[n.depth]);}
     }
-    fn collect(&mut self, p: &Painter, v: &'a Value, parent: Option<usize>, depth: usize, side: f32, inherited: Color, role: &str) -> usize {
-        let mut style = Style::new(self.theme, role, v);
+    fn collect<'a>(&mut self, p: &Painter, sheet: &'a Value, theme: &'a Value, v: &'a Value, parent: Option<usize>, detached_owner: Option<usize>, depth: usize, side: f32, inherited: Color, role: &str, raw_nodes: &mut Vec<&'a Value>, floats: &mut Vec<(Option<usize>, &'a Value)>) -> usize {
+        let mut style = Style::new(theme, role, v);
         if role == "subTopic" {
             let level = format!("level{}", depth+1);
-            if let Some(s) = self.theme.get(level).and_then(|s|s.get("properties")) {style.0.insert(2,s);}
+            if let Some(s) = theme.get(level).and_then(|s|s.get("properties")) {style.0.insert(2,s);}
         }
-        let own = if role=="floatingTopic" && self.sheet["floatingTopicAutoColor"]=="follow-color-theme" {Some(inherited)} else {style.color("svg:fill")};
+        let own = if role=="floatingTopic" && sheet["floatingTopicAutoColor"]=="follow-color-theme" {Some(inherited)} else {style.color("svg:fill")};
         let accent = if depth == 1 {own.unwrap_or(inherited)} else {inherited};
         let classic=self.classic;
         let default_shape=if classic && role=="subTopic" {"underline"} else {"roundedRect"};
@@ -376,17 +481,17 @@ impl<'a> Map<'a> {
         // The central topic's explicit branch style supplies its main branches' defaults.
         let mut branch_style=Style(style.0.clone());
         if let Some(parent)=parent.filter(|&i|self.nodes[i].depth==0) {
-            branch_style.0.insert(branch_style.0.len()-1,&self.nodes[parent].data["style"]["properties"]);
+            branch_style.0.insert(branch_style.0.len()-1,&raw_nodes[parent]["style"]["properties"]);
         }
         let classic_line_color = if self.dark_paper { rgb(0x7c8596) } else { rgb(0x141414) };
         let mut line = branch_style.stroke("line-color", "line-width", if classic {Stroke::new(2_f32,classic_line_color)} else {Stroke::new(if depth==1 {3.1_f32} else {1.7_f32}, tint(accent, if depth==1 {0.94} else {0.65}))});
-        if self.sheet["style"]["properties"]["multi-line-colors"]=="none" && style.color("line-color").is_none() { line.color=branch_style.color("line-color").or_else(||self.sheet["rootTopic"]["style"]["properties"]["line-color"].as_str().and_then(|s|Color::from_hex(s).ok())).unwrap_or(classic_line_color); }
+        if sheet["style"]["properties"]["multi-line-colors"]=="none" && style.color("line-color").is_none() { line.color=branch_style.color("line-color").or_else(||sheet["rootTopic"]["style"]["properties"]["line-color"].as_str().and_then(|s|Color::from_hex(s).ok())).unwrap_or(classic_line_color); }
         let border_color = style.color("border-line-color");
         let border = style.stroke("border-line-color", "border-line-width", if role == "callout" { Stroke::new(1.2_f32, rgb(0xd9a441)) } else if classic {line} else {Stroke::new(if border_color.is_some() {1_f32} else {0_f32}, accent)});
         let wrap = v["customWidth"].as_f64().map(|w| (w as f32 - pad.x*2.).max(1.)).unwrap_or(if depth == 0 {290.} else {226.});
         let planned=v["extensions"].as_array().into_iter().flatten().find(|e|e["provider"]=="org.xmind.ui.task").and_then(|e|e["content"]["progress"].as_f64()).map(|p|format!("任务 {:.0}%",p*100.));
         let mut labels = planned.as_deref().or_else(||task_label(v)).into_iter().chain(v["labels"].as_array().into_iter().flatten().filter_map(Value::as_str)).collect::<Vec<_>>().join(" · ");
-        if self.sheet["topicNotesDisplay"]=="block" || (self.sheet["topicNotesDisplay"].is_null() && v["notesDisplay"]=="block") {
+        if sheet["topicNotesDisplay"]=="block" || (sheet["topicNotesDisplay"].is_null() && v["notesDisplay"]=="block") {
             if let Some(note)=v.pointer("/notes/plain/content").and_then(Value::as_str).filter(|s|!s.is_empty()) {if !labels.is_empty(){labels.push('\n');}labels.push_str(note);}
         }
         let equation = v["extensions"].as_array().into_iter().flatten()
@@ -394,7 +499,7 @@ impl<'a> Map<'a> {
             .and_then(|e| e["content"]["formula"].as_str())
             .filter(|s| !s.is_empty())
             .map(crate::math::format_latex);
-        let href = field(v, "href");
+        let href = field(v, "href").to_owned();
         let has_attachment = v["attachments"].as_array().is_some_and(|a| !a.is_empty());
         let explicit_structure = LayoutKind::from_class(field(v, "structureClass"));
         let parent_structure = parent.map(|pi| self.nodes[pi].structure);
@@ -406,10 +511,16 @@ impl<'a> Map<'a> {
             Some(other) => other,
         });
         let i = self.nodes.len();
-        let mut n = Node { data:v, parent, kids:vec![], end:i+1, side, depth, accent, fill, rect:Rect::NOTHING, span:0., font, wrap, pad, labels,
-            shape, cjk_font:self.cjk_font,transform:style.text("fo:text-transform"),endpoint:branch_style.text("arrow-end-class"),compact: self.compact, classic,
-            line_class:branch_style.text("line-class").rsplit('.').next().unwrap_or(""), line_pattern:branch_style.text("line-pattern"), border_pattern:style.text("border-line-pattern"),
-            font_family:style.text("fo:font-family"),
+        let markers = crate::editor::marker_sidebar::topic_markers(v).map(str::to_owned).collect();
+        let can_fold = !children(v, "attached").is_empty() || !children(v, "detached").is_empty();
+        let mut n = Node {
+            id: field(v, "id").to_owned(), raw_title: field(v, "title").to_owned(),
+            folded: v["branch"] == "folded", can_fold, has_position: v.get("position").is_some(),
+            markers, detached_owner,
+            parent, kids:vec![], end:i+1, side, depth, accent, fill, rect:Rect::NOTHING, span:0., font, wrap, pad, labels,
+            shape: shape.to_owned(), cjk_font:self.cjk_font.clone(),transform:style.text("fo:text-transform").to_owned(),endpoint:branch_style.text("arrow-end-class").to_owned(),compact: self.compact, classic,
+            line_class:branch_style.text("line-class").rsplit('.').next().unwrap_or("").to_owned(), line_pattern:branch_style.text("line-pattern").to_owned(), border_pattern:style.text("border-line-pattern").to_owned(),
+            font_family:style.text("fo:font-family").to_owned(),
             align:match style.text("fo:text-align"){"left"|"start"=>egui::Align::Min,"right"|"end"=>egui::Align::Max,_=>egui::Align::Center},
             strike: style.text("fo:text-decoration").split_whitespace().any(|d|d=="line-through"),
             note: v["notes"].as_object().is_some_and(|o| !o.is_empty()), image: TopicImage::from_topic(v), fg, bold,
@@ -429,9 +540,10 @@ impl<'a> Map<'a> {
         if n.shape=="diamond" {size *= 1.8;}
         n.rect = Rect::from_center_size(Pos2::ZERO, size);
         self.nodes.push(n);
+        raw_nodes.push(v);
         let mut kids = vec![];
         if !self.nodes[i].folded() {
-            self.floats.extend(children(v, "detached"));
+            for f in children(v, "detached") { floats.push((Some(i), f)); }
             let attached = children(v, "attached");
             let right_count = v["extensions"].as_array().into_iter().flatten()
                 .filter(|e| e["provider"] == "org.xmind.ui.map.unbalanced")
@@ -458,25 +570,27 @@ impl<'a> Map<'a> {
                     };
                     (d, accent)
                 };
-                kids.push(self.collect(p, child, Some(i), depth+1, d, c, if depth==0 {"mainTopic"} else {"subTopic"}));
+                kids.push(self.collect(p, sheet, theme, child, Some(i), None, depth+1, d, c, if depth==0 {"mainTopic"} else {"subTopic"}, raw_nodes, floats));
             }
             for data in v["summaries"].as_array().into_iter().flatten() {
                 let Some(range) = child_range(field(data,"range"), kids.len()) else { continue; };
                 let Some(topic) = children(v,"summary").iter().find(|t| !field(t,"id").is_empty() && t["id"]==data["topicId"]) else {continue;};
                 let first = &self.nodes[kids[*range.start()]];
-                let index = self.collect(p, topic, Some(i), depth+1, first.side, first.accent, "summaryTopic");
+                let index = self.collect(p, sheet, theme, topic, Some(i), None, depth+1, first.side, first.accent, "summaryTopic", raw_nodes, floats);
                 // A tall summary on a single branch also occupies that sibling's lane.
                 if range.start()==range.end() {
                     let child=kids[*range.start()];
                     self.nodes[child].span=self.nodes[child].span.max(self.nodes[index].span);
                 }
-                self.nodes[i].summaries.push(Summary {index,range,data});
+                let s_style = Style::new(theme, "summary", data);
+                let stroke = s_style.stroke("line-color", "line-width", Stroke::new(1.5_f32, self.nodes[index].accent));
+                self.nodes[i].summaries.push(Summary {index,range,stroke});
             }
         }
         let mut callouts = vec![];
         if role != "callout" {
             for co in children(v, "callout") {
-                callouts.push(self.collect(p, co, Some(i), depth + 1, side, accent, "callout"));
+                callouts.push(self.collect(p, sheet, theme, co, Some(i), None, depth + 1, side, accent, "callout", raw_nodes, floats));
             }
         }
         let gap = self.nodes[i].gap();
@@ -521,8 +635,8 @@ impl<'a> Map<'a> {
         self.nodes[i].end = self.nodes.len();
         i
     }
-    fn place(&mut self, i: usize, fallback: Pos2) {
-        let center = point(&self.nodes[i].data["position"]).unwrap_or(fallback);
+    fn place(&mut self, i: usize, fallback: Pos2, raw_nodes: &[&Value]) {
+        let center = point(&raw_nodes[i]["position"]).unwrap_or(fallback);
         let rect = Rect::from_center_size(center, self.nodes[i].rect.size());
         self.nodes[i].rect = rect;
         let structure = self.nodes[i].structure;
@@ -537,7 +651,7 @@ impl<'a> Map<'a> {
                 for j in kids {
                     let w = self.nodes[j].subtree_w;
                     let cy = center.y + dir * (rect.height() * 0.5 + vgap + self.nodes[j].rect.height() * 0.5);
-                    self.place(j, pos2(x + w * 0.5, cy));
+                    self.place(j, pos2(x + w * 0.5, cy), raw_nodes);
                     x += w + hgap;
                 }
             }
@@ -550,7 +664,7 @@ impl<'a> Map<'a> {
                 for j in kids {
                     let csize = self.nodes[j].rect.size();
                     let cx = if dir > 0. { rect.left() + indent + csize.x * 0.5 } else { rect.right() - indent - csize.x * 0.5 };
-                    self.place(j, pos2(cx, y + csize.y * 0.5));
+                    self.place(j, pos2(cx, y + csize.y * 0.5), raw_nodes);
                     y += self.nodes[j].span + vgap;
                 }
             }
@@ -562,7 +676,7 @@ impl<'a> Map<'a> {
                     let w = self.nodes[j].subtree_w;
                     let dir = if idx % 2 == 0 { -1. } else { 1. };
                     let cy = center.y + dir * (28. + self.nodes[j].rect.height() * 0.5);
-                    self.place(j, pos2(x + self.nodes[j].rect.width() * 0.5, cy));
+                    self.place(j, pos2(x + self.nodes[j].rect.width() * 0.5, cy), raw_nodes);
                     x += w + hgap;
                 }
             }
@@ -574,7 +688,7 @@ impl<'a> Map<'a> {
                     let dir = if idx % 2 == 0 { 1. } else { -1. };
                     let span = self.nodes[j].span;
                     let cx = center.x + dir * (36. + self.nodes[j].rect.width() * 0.5);
-                    self.place(j, pos2(cx, y + span * 0.5));
+                    self.place(j, pos2(cx, y + span * 0.5), raw_nodes);
                     y += span + vgap;
                 }
             }
@@ -588,7 +702,7 @@ impl<'a> Map<'a> {
                     let rib_dir = if idx % 2 == 0 { -1. } else { 1. };
                     let cx = x + spine_dir * (self.nodes[j].rect.width() * 0.5 + 16.);
                     let cy = center.y + rib_dir * (38. + self.nodes[j].rect.height() * 0.5);
-                    self.place(j, pos2(cx, cy));
+                    self.place(j, pos2(cx, cy), raw_nodes);
                     x += spine_dir * (w + hgap);
                 }
             }
@@ -600,7 +714,7 @@ impl<'a> Map<'a> {
                 for j in kids {
                     let span = self.nodes[j].span;
                     let cx = rect.right() + 32. + self.nodes[j].rect.width() * 0.5;
-                    self.place(j, pos2(cx, y + span * 0.5));
+                    self.place(j, pos2(cx, y + span * 0.5), raw_nodes);
                     y += span + vgap;
                 }
             }
@@ -620,7 +734,7 @@ impl<'a> Map<'a> {
                         };
                         let x = center.x + side*(rect.width()*0.5 + gutter + self.nodes[j].rect.width()*0.5);
                         let anchor_offset=if self.nodes[j].shape=="underline" {self.nodes[j].rect.height()*0.5} else {0.};
-                        self.place(j, pos2(x, y + span*0.5-anchor_offset));
+                        self.place(j, pos2(x, y + span*0.5-anchor_offset), raw_nodes);
                         y += span + gap;
                     }
                 }
@@ -633,13 +747,13 @@ impl<'a> Map<'a> {
             let side = self.nodes[index].side;
             let edge = if side>0. {r.right()} else {r.left()};
             let x = edge + side*(36. + self.nodes[index].rect.width()*0.5);
-            self.place(index, pos2(x, r.center().y));
+            self.place(index, pos2(x, r.center().y), raw_nodes);
         }
         for k in 0..self.nodes[i].callouts.len() {
             let ci = self.nodes[i].callouts[k];
             let csize = self.nodes[ci].rect.size();
             let fallback = pos2(rect.right() + 14. + csize.x * 0.5, rect.top() - 20. - csize.y * 0.5 - k as f32 * (csize.y + 8.));
-            self.place(ci, fallback);
+            self.place(ci, fallback, raw_nodes);
         }
     }
     fn reversed_lane(&self, owner:usize, side:f32) -> bool {owner==0 && self.layout==0 && side<0.}
@@ -683,14 +797,14 @@ impl<'a> Map<'a> {
             self.nodes[i..self.nodes[i].end].iter().fold(bounds, |b,n|b.union(n.rect))
         })
     }
-    fn bounds(&self) -> Rect { self.nodes.iter().fold(Rect::NOTHING, |b,n| b.union(n.rect.expand(if n.folded(){18.}else{4.}))) }
+    fn bounds(&self) -> Rect { self.cached_bounds }
     fn hit(&self, pt: Pos2, ignore: std::ops::Range<usize>) -> Option<usize> {
         self.nodes.iter().enumerate().rev().find(|(i,n)| !ignore.contains(i) && n.rect.expand(2.).contains(pt)).map(|(i,_)|i)
     }
 }
 
-fn metadata_size(p:&Painter, n:&Node<'_>, z:f32) -> Vec2 {
-    let count=crate::editor::marker_sidebar::topic_markers(n.data).count();
+fn metadata_size(p:&Painter, n:&Node, z:f32) -> Vec2 {
+    let count=n.markers.len();
     let has_eq = n.equation.is_some();
     let has_link = !n.href.is_empty();
     let has_att = n.has_attachment;
@@ -702,33 +816,34 @@ fn metadata_size(p:&Painter, n:&Node<'_>, z:f32) -> Vec2 {
     vec2(icon + eq_w + label.size().x, 5.*z + label.size().y.max(eq_galley.map_or(0., |g| g.size().y + 2.*z)).max(if count>0 {15.*z} else {12.*z}))
 }
 
-struct Boundary<'a> {
-    title: &'a str, rect: Rect, fill: Color, stroke: Stroke, text: Color, font: f32, shape: &'a str, dashed: bool,
+#[derive(Clone)]
+struct Boundary {
+    title: String, rect: Rect, fill: Color, stroke: Stroke, text: Color, font: f32, shape: String, dashed: bool,
 }
 
-impl<'a> Map<'a> {
-    fn boundaries(&self, p: &Painter) -> Vec<Boundary<'a>> {
+impl Map {
+    fn compute_boundaries(&self, p: &Painter, theme: &Value, raw_nodes: &[&Value]) -> Vec<Boundary> {
         let mut out = Vec::new();
         for (i, owner) in self.nodes.iter().enumerate() {
-            for data in owner.data["boundaries"].as_array().into_iter().flatten() {
+            for data in raw_nodes[i]["boundaries"].as_array().into_iter().flatten() {
                 let range = field(data, "range");
                 let body = if range == "master" {
                     self.nodes[i..owner.end].iter().fold(owner.rect, |r,n|r.union(n.rect))
                 } else if let Some(range) = child_range(range, owner.kids.len()) {
                     self.range_bounds(i, range)
                 } else { continue; };
-                let style = Style::new(self.theme, "boundary", data);
+                let style = Style::new(theme, "boundary", data);
                 let stroke = style.stroke("line-color", "line-width", Stroke::new(1.25_f32, tint(owner.accent,0.55)));
                 let font = style.length("fo:font-size").unwrap_or(12.).clamp(4.,160.);
                 let text = style.color("fo:color").unwrap_or(if self.dark_paper { rgb(0xe8ebf0) } else { INK });
-                let title = field(data,"title");
+                let title = field(data,"title").to_owned();
                 let mut rect = body.expand2(vec2(11.,9.));
                 if !title.is_empty() {
-                    let label = p.layout(title.into(),FontId::proportional(font),text,body.width().max(80.));
+                    let label = p.layout(title.clone(),FontId::proportional(font),text,body.width().max(80.));
                     rect.min.y -= label.size().y + 4.;
                     rect.max.x = rect.right().max(rect.left() + label.size().x + 22.);
                 }
-                let shape = style.text("shape-class").rsplit('.').next().unwrap_or("");
+                let shape = style.text("shape-class").rsplit('.').next().unwrap_or("").to_owned();
                 let dashed = style.text("border-line-pattern") == "dash" || style.text("line-pattern") == "dash";
                 out.push(Boundary {title,rect,fill:style.color("svg:fill").unwrap_or(tint(owner.accent,0.045)),stroke,text,font,shape,dashed});
             }
@@ -739,12 +854,12 @@ impl<'a> Map<'a> {
     }
 }
 
-impl Boundary<'_> {
+impl Boundary {
     fn paint(&self, p:&Painter, v:View) {
         let r = v.rect(self.rect);
         if !r.intersects(p.clip_rect()) {return;}
         let stroke = Stroke::new(self.stroke.width*v.z, self.stroke.color);
-        if matches!(self.shape, "wave" | "scalloped") {
+        if matches!(self.shape.as_str(), "wave" | "scalloped") {
             let mut pts = Vec::new();
             let steps = 16usize;
             for i in 0..steps { let t = i as f32 / steps as f32; pts.push(pos2(r.left() + r.width()*t, r.top() + (t*std::f32::consts::TAU*3.).sin()*2.5*v.z)); }
@@ -767,13 +882,13 @@ impl Boundary<'_> {
             }
         }
         if !self.title.is_empty() {
-            let label = p.layout(self.title.into(),FontId::proportional(self.font*v.z),self.text,(r.width()-22.*v.z).max(1.));
+            let label = p.layout(self.title.clone(),FontId::proportional(self.font*v.z),self.text,(r.width()-22.*v.z).max(1.));
             p.galley(r.left_top()+vec2(11.,5.)*v.z,label,self.text);
         }
     }
 }
 
-fn summary_path(map: &Map<'_>, owner: usize, summary: &Summary<'_>) -> ([Pos2; 7], Pos2) {
+fn summary_path(map: &Map, owner: usize, summary: &Summary) -> ([Pos2; 7], Pos2) {
     let topic = &map.nodes[summary.index];
     let body = map.range_bounds(owner, summary.range.clone());
     let side = topic.side;
@@ -784,7 +899,7 @@ fn summary_path(map: &Map<'_>, owner: usize, summary: &Summary<'_>) -> ([Pos2; 7
      topic.rect.center() - vec2(side*topic.rect.width()*0.5,0.))
 }
 
-fn hit_summary(map: &Map<'_>, pt: Pos2, radius: f32) -> Option<usize> {
+fn hit_summary(map: &Map, pt: Pos2, radius: f32) -> Option<usize> {
     for (i, owner) in map.nodes.iter().enumerate().rev() {
         for summary in owner.summaries.iter().rev() {
             let (path, tip) = summary_path(map, i, summary);
@@ -799,13 +914,12 @@ fn hit_summary(map: &Map<'_>, pt: Pos2, radius: f32) -> Option<usize> {
     None
 }
 
-fn draw_summaries(p:&Painter, map:&Map<'_>, v:View, selected: &[String]) {
+fn draw_summaries(p:&Painter, map:&Map, v:View, selected: &[String]) {
     for (i, owner) in map.nodes.iter().enumerate() {
         for summary in &owner.summaries {
             let topic = &map.nodes[summary.index];
             let (pts, tip) = summary_path(map, i, summary);
-            let style = Style::new(map.theme,"summary",summary.data);
-            let stroke = style.stroke("line-color","line-width",Stroke::new(1.5_f32,topic.accent));
+            let stroke = summary.stroke;
             let stroke = if selected.iter().any(|id|id==topic.id()) {Stroke::new((stroke.width*v.z).max(2.),FOCUS)}
                 else {Stroke::new(stroke.width*v.z,stroke.color)};
             p.add(egui::Shape::line(pts.map(|p|v.screen(p)).to_vec(),stroke));
@@ -823,7 +937,7 @@ impl View {
 }
 
 impl Canvas {
-    fn summary_controls(&mut self, ui:&egui::Ui, map:&Map<'_>, view:View, selected:&[String], area:Rect, can_pick:bool, actions:&mut Vec<Action>) -> (Vec<Rect>, bool) {
+    fn summary_controls(&mut self, ui:&egui::Ui, map:&Map, view:View, selected:&[String], area:Rect, can_pick:bool, actions:&mut Vec<Action>) -> (Vec<Rect>, bool) {
         let mut outlines = vec![];
         let mut over = false;
         let unit = view.z.max(1.);
@@ -886,16 +1000,39 @@ impl Canvas {
     pub fn fit(&mut self) {self.pending_fit = true;}
     pub fn cancel_drag(&mut self) {if self.summary_grab.take().is_some() || self.drag.take().is_some() || self.marquee.take().is_some() {self.panning=false;self.drag_cancelled=true;}}
 
+    fn cached_map_for(&self, sheet: &Value) -> Option<&Map> {
+        let cached = self.layout_cache.as_ref()?;
+        let font_gen = self.measure_ctx.as_ref().map_or(0, crate::fonts::generation);
+        if cached.key.layout == self.layout
+            && cached.key.palette == self.palette
+            && cached.key.font_gen == font_gen
+            && cached.key.sheet_hash == hash_value(sheet)
+        {
+            Some(&cached.map)
+        } else {
+            None
+        }
+    }
+
     pub fn floating_sibling_position(&self, sheet: &Value, id: &str) -> Option<Pos2> {
-        let painter = self.measure_ctx.as_ref()?.debug_painter();
-        let map = Map::build(&painter, sheet, self.layout, self.palette);
-        let i = map.nodes.iter().position(|n| n.id() == id)?;
+        let owned;
+        let map = if let Some(cached) = self.cached_map_for(sheet) {
+            cached
+        } else {
+            let painter = self.measure_ctx.as_ref()?.debug_painter();
+            owned = Map::build(&painter, sheet, self.layout, self.palette);
+            &owned
+        };
+        let i = map.index_of(id)?;
         let node = &map.nodes[i];
         let bottom = map.nodes[i..node.end].iter().map(|n| n.rect.bottom()).fold(node.rect.bottom(), f32::max);
         Some(pos2(node.rect.center().x, bottom + 5. + node.rect.height() / 2.))
     }
 
     pub fn visible_ids(&self, sheet:&Value) -> Vec<String> {
+        if let Some(cached) = self.cached_map_for(sheet) {
+            return cached.nodes.iter().map(|n| n.id().to_owned()).collect();
+        }
         let collect=|ctx:&egui::Context| Map::build(&ctx.debug_painter(),sheet,self.layout,self.palette).nodes.iter().map(|n|n.id().to_owned()).collect();
         if let Some(ctx)=&self.measure_ctx {return collect(ctx);}
         let mut ids=vec![]; let _=egui::Context::default().run(Default::default(),|ctx|ids=collect(ctx)); ids
@@ -915,14 +1052,29 @@ impl Canvas {
         let paper = explicit_bg.unwrap_or(if dark_ui { Color::from_rgb(24, 26, 32) } else { Color::WHITE });
         let dark_paper = (0.299 * paper.r() as f32 + 0.587 * paper.g() as f32 + 0.114 * paper.b() as f32) < 96.0;
         p.rect_filled(area, 0., paper);
-        let mut map = Map::build_with_theme(&p, sheet, self.layout, self.palette, dark_paper);
+        let key = LayoutCacheKey {
+            sheet_hash: hash_value(sheet),
+            layout: self.layout,
+            palette: self.palette,
+            dark_paper,
+            font_gen: crate::fonts::generation(ui.ctx()),
+            ppp_bits: ui.ctx().pixels_per_point().to_bits(),
+        };
+        if self.layout_cache.as_ref().is_none_or(|c| c.key != key) {
+            let built = Map::build_with_theme(&p, sheet, self.layout, self.palette, dark_paper);
+            #[cfg(test)]
+            { self.layout_builds += 1; }
+            self.layout_cache = Some(LayoutCache { key, map: built });
+        }
+        let mut cached = self.layout_cache.take().unwrap();
+        let map = &mut cached.map;
         self.inspector_widths.clear();
         let selected_set: std::collections::HashSet<_> = selected_ids.iter().map(String::as_str).collect();
         self.inspector_widths.extend(map.nodes.iter().filter(|n| selected_set.contains(n.id()))
             .map(|n| (n.id().to_owned(), n.rect.width())));
-        self.inspector_sample=map.nodes.iter().find(|n|n.id()==selected).map(|n|(selected.to_owned(),TopicSample{width:n.rect.width(),font:n.font,bold:n.bold,fill:n.fill,ink:n.fg,border:n.border,line:n.line}));
+        self.inspector_sample=map.index_of(selected).map(|i| &map.nodes[i]).map(|n|(selected.to_owned(),TopicSample{width:n.rect.width(),font:n.font,bold:n.bold,fill:n.fill,ink:n.fg,border:n.border,line:n.line}));
         let mut actions = vec![];
-        if map.nodes.is_empty() {return actions;}
+        if map.nodes.is_empty() { self.layout_cache = Some(cached); return actions; }
         let key = sheet["id"].as_str().unwrap_or(map.nodes[0].id());
         let opening = self.images.begin(ui.ctx(), doc) || self.sheet.as_deref() != Some(key);
         if opening {
@@ -931,8 +1083,8 @@ impl Canvas {
         let explicit_fit = self.pending_fit;
         if explicit_fit && area.width()>1. && area.height()>1. {
             let mut bounds = map.bounds();
-            for b in map.boundaries(&p) { bounds = bounds.union(b.rect); }
-            for rel in relationship_curves(&map, sheet) {bounds = bounds.union(rel.bounds(&p));}
+            for b in &map.boundaries { bounds = bounds.union(b.rect); }
+            for rel in relationship_curves(map, sheet) {bounds = bounds.union(rel.bounds(&p));}
             let (padding, max_zoom) = if opening {
                 (Vec2::splat(64.).min(area.size()*0.2), 1.)
             } else {
@@ -966,12 +1118,12 @@ impl Canvas {
                 } else { self.pan += scroll; }
             }
         }
-        if let Some(n)=self.center_on.take().and_then(|id|map.nodes.iter().find(|n|n.id()==id)){self.pan=-n.rect.center().to_vec2()*self.zoom;}
-        self.reveal_keyboard_selection(&map, selected, area, p.clip_rect());
+        if let Some(n)=self.center_on.take().and_then(|id|map.index_of(&id).map(|i|&map.nodes[i])){self.pan=-n.rect.center().to_vec2()*self.zoom;}
+        self.reveal_keyboard_selection(map, selected, area, p.clip_rect());
         let mut view = View {origin: area.center()+self.pan, z:self.zoom};
         let middle = egui::PointerButton::Middle;
         if ui.input(|i|i.key_pressed(egui::Key::Escape) || !i.focused) {self.cancel_drag();}
-        let (summary_outlines,summary_hover)=self.summary_controls(ui,&map,view,selected_ids,area,
+        let (summary_outlines,summary_hover)=self.summary_controls(ui,map,view,selected_ids,area,
             response.contains_pointer() && !self.drag_cancelled && self.drag.is_none() && !self.panning && edit.is_none(),&mut actions);
         let topic_lift = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().zip(pointer).is_some_and(|(start,now)| (now-start).abs().max_elem()>4.));
         let pan_drag = response.drag_started_by(middle)
@@ -1027,8 +1179,9 @@ impl Canvas {
                 }
             }
         }
+        let mut saved_rects: Vec<(usize, Rect)> = Vec::new();
         if let (Some((id, offset)), Some(pt)) = (&self.drag, pointer) {
-            if let Some(i) = map.nodes.iter().position(|n| n.id()==id) {
+            if let Some(i) = map.index_of(id) {
                 let end = map.nodes[i].end;
                 let world = view.world(pt);
                 let (shift,copy,pin) = ui.input(|s|(s.modifiers.shift,s.modifiers.alt,s.modifiers.command && !s.modifiers.alt && !s.modifiers.shift));
@@ -1039,7 +1192,7 @@ impl Canvas {
                     // Over a topic: its middle reparents, its top/bottom quarter reorders next to it.
                     // Between topics: the whole gap belongs to the nearer sibling, so a drop in the
                     // middle of the gap reorders instead of tearing the branch out as a floating topic.
-                    if let Some(j) = map.hit(world,i..end).filter(|&j|!contains_topic(map.nodes[i].data,map.nodes[j].id())) {
+                    if let Some(j) = map.hit(world,i..end).filter(|&j|!map.contains_descendant(i, j)) {
                         let n = &map.nodes[j];
                         if n.parent.is_some() && !n.summary && !n.callout && (world.y-n.rect.center().y).abs() >= n.rect.height()*0.25 {
                             insertion = Some((j,world.y>n.rect.center().y));
@@ -1051,7 +1204,7 @@ impl Canvas {
                         let mut best: Option<(f32,usize)> = None;
                         for (j,n) in map.nodes.iter().enumerate() {
                             if (i..end).contains(&j) || n.parent.is_none() || n.summary || n.callout {continue;}
-                            if contains_topic(map.nodes[i].data,n.id()) {continue;}
+                            if map.contains_descendant(i, j) {continue;}
                             let reach = n.rect.height().max(24.) + pad;
                             let band = Rect::from_min_max(pos2(n.rect.left()-pad,n.rect.center().y-reach),pos2(n.rect.right()+pad,n.rect.center().y+reach));
                             if !band.contains(world) {continue;}
@@ -1078,7 +1231,7 @@ impl Canvas {
                 let mut j=i;
                 while j<end {
                     let n=&mut map.nodes[j];
-                    if j!=i && point(&n.data["position"]).is_some() {j=n.end;} else {n.rect=n.rect.translate(delta);j+=1;}
+                    if j!=i && n.has_position {j=n.end;} else {saved_rects.push((j, n.rect)); n.rect=n.rect.translate(delta);j+=1;}
                 }
                 ui.ctx().set_cursor_icon(if copy {egui::CursorIcon::Copy} else {egui::CursorIcon::Grabbing});
                 if ui.input(|s|s.pointer.primary_released()) && area.contains(pt) {
@@ -1097,7 +1250,7 @@ impl Canvas {
         }
         let hover_pt = pointer.filter(|pt| area.contains(*pt) && response.contains_pointer()).map(|pt|view.world(pt));
         let hit = hover_pt.and_then(|pt|map.hit(pt,0..0));
-        let click_hit = hit.or_else(|| hover_pt.and_then(|pt|hit_summary(&map,pt,4./view.z)));
+        let click_hit = hit.or_else(|| hover_pt.and_then(|pt|hit_summary(map,pt,4./view.z)));
         let asset_target=hit.filter(|_| response.dnd_hover_payload::<crate::editor::marker_sidebar::SidebarAsset>().is_some());
         if let Some(i)=asset_target {if let Some(payload)=response.dnd_release_payload::<crate::editor::marker_sidebar::SidebarAsset>(){actions.push(Action::ApplyAsset(map.nodes[i].id().into(),(*payload).clone()));}}
         // Use screen bounds for both painting and picking: below 100% the plus keeps its size.
@@ -1123,7 +1276,7 @@ impl Canvas {
         let badge = badge.filter(|&i| i!=0 || map.nodes[i].folded() || selected!=map.nodes[i].id());
         if !self.panning && self.drag.is_none() && (click_hit.is_some() || badge.is_some()) { response.clone().on_hover_cursor(egui::CursorIcon::PointingHand); }
         if self.summary_grab.is_some() || summary_hover {ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);}
-        let relations = relationship_curves(&map, sheet);
+        let relations = relationship_curves(map, sheet);
         if let Some((ref rid, handle_idx)) = self.rel_grab.clone() {
             if let Some(pt) = pointer {
                 let wpt = view.world(pt);
@@ -1190,13 +1343,13 @@ impl Canvas {
         response.context_menu(|ui| {
             ui.spacing_mut().item_spacing = vec2(0., 2.);
             ui.set_min_width(188.);
-            if let Some(n) = self.menu.0.as_ref().and_then(|id|map.nodes.iter().find(|n|n.id()==id)) {
+            if let Some(n) = self.menu.0.as_ref().and_then(|id|map.index_of(id).map(|i|&map.nodes[i])) {
                 let id=n.id();
                 let mut item = |ui:&mut egui::Ui, icon: Option<char>, text:&str, hint: Option<&str>, action:Action| {
                     if crate::interface::menu_item(ui, icon, text, hint, true).clicked() { actions.push(action); ui.close_menu(); }
                 };
                 item(ui, Some('\u{e132}'), "编辑主题", None, Action::Edit(id.into()));
-                if n.parent.is_some() && n.data.get("position").is_some() {
+                if n.parent.is_some() && n.has_position {
                     item(ui, Some('\u{e14b}'), "恢复自动排版", None, Action::AutoPlace(id.into()));
                 }
                 item(ui, Some('\u{e140}'), "添加子主题", None, Action::Child(id.into()));
@@ -1280,9 +1433,9 @@ impl Canvas {
             }
         }
         crate::editor::zones::paint(&p,sheet,view.origin,view.z,floating_branches,zone_links);
-        for boundary in map.boundaries(&p) { boundary.paint(&p,view); }
-        draw_edges(&p,&map,view);
-        draw_summaries(&p,&map,view,selected_ids);
+        for boundary in &map.boundaries { boundary.paint(&p,view); }
+        draw_edges(&p,map,view);
+        draw_summaries(&p,map,view,selected_ids);
         for rel in &relations {
             rel.paint(&p, view, paper);
             if self.selected_rel.as_deref() == Some(rel.id) {
@@ -1299,7 +1452,7 @@ impl Canvas {
             if !view.rect(n.rect.expand(22.)).intersects(p.clip_rect()) {continue;}
             let editing = edit.is_some() && n.id()==selected;
             let near = hover_pt.is_some_and(|pt|n.rect.expand(20.).contains(pt));
-            let tex = n.image.as_ref().and_then(|im|self.images.visible(ui.ctx(),doc,im.member));
+            let tex = n.image.as_ref().and_then(|im|self.images.visible(ui.ctx(),doc,&im.member));
             let dimmed = self.highlight_ids.as_ref().is_some_and(|set| !set.is_empty() && !set.contains(n.id()));
             draw_topic(&p, n, view, selected_ids.iter().any(|id| id == n.id()), target==Some(i)||asset_target==Some(i), near, editing, tex, Some((sheet,doc)), dimmed, dark_paper);
         }
@@ -1330,14 +1483,14 @@ impl Canvas {
             p.circle_filled(pos2(r.left(),y),3.,ink);
         }
         if let Some(buffer) = edit.as_mut() {
-            if let Some(n) = map.nodes.iter().find(|n| n.id()==selected) {
+            if let Some(n) = map.index_of(selected).map(|i| &map.nodes[i]) {
                 let id = response.id.with(("edit",selected));
                 let fresh = self.editing != Some(id);
                 if fresh {
                     self.editing = Some(id);
                     ui.memory_mut(|m| m.request_focus(id));
                     let end = egui::text::CCursor::new(buffer.chars().count());
-                    let start = if !self.typed_replacement && buffer == field(n.data,"title") {
+                    let start = if !self.typed_replacement && *buffer == n.raw_title {
                         egui::text::CCursor::new(0)
                     } else { end };
                     let mut state = egui::text_edit::TextEditState::default();
@@ -1403,7 +1556,7 @@ impl Canvas {
         } else {
             self.release_title_focus(ui.ctx());
             if !ui.ctx().wants_keyboard_input() && !response.context_menu_opened() {
-                if let Some(n) = map.nodes.iter().find(|n| n.id()==selected) {
+                if let Some(n) = map.index_of(selected).map(|i| &map.nodes[i]) {
                     let rect = view.rect(n.rect).intersect(area);
                     if rect.is_positive() {
                         ui.output_mut(|o| {o.ime.get_or_insert(egui::output::IMEOutput {rect, cursor_rect: rect});});
@@ -1411,11 +1564,15 @@ impl Canvas {
                 }
             }
         }
+        for (j, r) in saved_rects {
+            map.nodes[j].rect = r;
+        }
+        self.layout_cache = Some(cached);
         actions
     }
 }
 
-fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
+fn draw_edges(p:&Painter,map:&Map,v:View) {
     for parent in &map.nodes {
         if parent.kids.is_empty() { continue; }
         let s = Stroke::new((parent.line.width.max(2.0)) * v.z, parent.accent);
@@ -1475,7 +1632,7 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
                 let a = v.screen(pos2(parent.rect.center().x, parent.rect.center().y + dir * parent.rect.height() * 0.5));
                 let b = v.screen(pos2(n.rect.center().x, n.rect.center().y - dir * n.rect.height() * 0.5));
                 let my = (a.y + b.y) * 0.5;
-                patterned_line(p, vec![a, pos2(a.x, my), pos2(b.x, my), b], stroke, n.line_pattern, v.z);
+                patterned_line(p, vec![a, pos2(a.x, my), pos2(b.x, my), b], stroke, &n.line_pattern, v.z);
                 continue;
             }
             LayoutKind::TreeRight | LayoutKind::TreeLeft => {
@@ -1485,7 +1642,7 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
                 let a = v.screen(pos2(trunk_x, parent.rect.bottom()));
                 let corner = v.screen(pos2(trunk_x, n.rect.center().y));
                 let b = v.screen(pos2(child_x, n.rect.center().y));
-                patterned_line(p, vec![a, corner, b], stroke, n.line_pattern, v.z);
+                patterned_line(p, vec![a, corner, b], stroke, &n.line_pattern, v.z);
                 continue;
             }
             LayoutKind::TimelineHorizontal => {
@@ -1522,8 +1679,8 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
         let pts=if classic_curve {[a,a,b-vec2(dx*1.35*side,0.),b]} else {[a,a+vec2(dx*side,0.),b-vec2(dx*side,0.),b]};
         if !Rect::from_points(&pts).expand(3.).intersects(p.clip_rect()) {continue;}
         let curve=egui::epaint::CubicBezierShape::from_points_stroke(pts,false,Color::TRANSPARENT,stroke);
-        let tapered = map.sheet["style"]["properties"]["line-tapered"] == "tapered" && parent.depth == 0 && n.line_class.is_empty();
-        let hand_drawn = map.sheet["mindcraftHandDrawn"] == true;
+        let tapered = map.tapered && parent.depth == 0 && n.line_class.is_empty();
+        let hand_drawn = map.hand_drawn;
         if tapered {
             let flat = curve.flatten(Some(0.6));
             if flat.len() >= 2 {
@@ -1551,17 +1708,17 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
             }
             p.add(egui::Shape::line(flat, stroke));
         } else {
-            match n.line_class {
-                "straight" => patterned_line(p,vec![a,b],stroke,n.line_pattern,v.z),
-                "elbow" => {let x=(a.x+b.x)*0.5; patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
-                "bracket" => {let x=branch_rail(a.x,b.x,side,v.z); patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
-                "roundedElbow" => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
-                "" if n.classic && parent.depth>0 => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
-                _ if !matches!(n.line_pattern,"solid"|"") => patterned_line(p,curve.flatten(Some(0.5)),stroke,n.line_pattern,v.z),
+            match n.line_class.as_str() {
+                "straight" => patterned_line(p,vec![a,b],stroke,&n.line_pattern,v.z),
+                "elbow" => {let x=(a.x+b.x)*0.5; patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,&n.line_pattern,v.z);},
+                "bracket" => {let x=branch_rail(a.x,b.x,side,v.z); patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,&n.line_pattern,v.z);},
+                "roundedElbow" => rounded_elbow(p,a,b,stroke,&n.line_pattern,v.z),
+                "" if n.classic && parent.depth>0 => rounded_elbow(p,a,b,stroke,&n.line_pattern,v.z),
+                _ if !matches!(n.line_pattern.as_str(),"solid"|"") => patterned_line(p,curve.flatten(Some(0.5)),stroke,&n.line_pattern,v.z),
                 _ => {p.add(curve);},
             }
         }
-        draw_endpoint(p,b,side,n.endpoint,stroke,v.z);
+        draw_endpoint(p,b,side,&n.endpoint,stroke,v.z);
     }
 }
 
@@ -1656,11 +1813,11 @@ fn dashed_polyline(points:&[Pos2],stroke:Stroke,cycle:&[(f32,f32)],unit:f32) -> 
     out
 }
 
-fn topic_body(p:&Painter,n:&Node<'_>,r:Rect,radius:f32,z:f32) {
+fn topic_body(p:&Painter,n:&Node,r:Rect,radius:f32,z:f32) {
     let border=Stroke::new(n.border.width*z,n.border.color);
     if n.shape=="underline" {
         p.rect_filled(r,0.,n.fill);
-        patterned_line(p,vec![r.left_bottom(),r.right_bottom()],border,n.border_pattern,z);
+        patterned_line(p,vec![r.left_bottom(),r.right_bottom()],border,&n.border_pattern,z);
         return;
     }
     if n.shape=="stack" {
@@ -1669,12 +1826,12 @@ fn topic_body(p:&Painter,n:&Node<'_>,r:Rect,radius:f32,z:f32) {
         p.rect(r, radius, n.fill, if n.border_pattern=="none" {Stroke::NONE} else {border}, egui::StrokeKind::Inside);
         return;
     }
-    let radius=match n.shape {"rect"=>0.,"ellipserect"|"ellipticrectangle"=>r.height()*0.5,_=>radius};
-    if !matches!(n.shape,"diamond"|"hexagon"|"ellipse"|"parallelogram"|"cloud") && !matches!(n.border_pattern,"dot"|"dash") {
+    let radius=match n.shape.as_str() {"rect"=>0.,"ellipserect"|"ellipticrectangle"=>r.height()*0.5,_=>radius};
+    if !matches!(n.shape.as_str(),"diamond"|"hexagon"|"ellipse"|"parallelogram"|"cloud") && !matches!(n.border_pattern.as_str(),"dot"|"dash") {
         p.rect(r,radius,n.fill,if n.border_pattern=="none" {Stroke::NONE} else {border},egui::StrokeKind::Inside);
         return;
     }
-    let mut path=match n.shape {
+    let mut path=match n.shape.as_str() {
         "diamond"=>vec![r.center_top(),r.right_center(),r.center_bottom(),r.left_center()],
         "parallelogram"=>{let skew=(r.width()*0.12).min(18.*z); vec![r.left_top()+vec2(skew,0.),r.right_top(),r.right_bottom()-vec2(skew,0.),r.left_bottom()]},
         "cloud"=>(0..48).map(|i| { let a = i as f32 * std::f32::consts::TAU / 48.; let bump = 1. + 0.08 * (a * 7.).sin().abs(); r.center() + Vec2::angled(a) * r.size() * 0.5 * bump }).collect(),
@@ -1683,7 +1840,7 @@ fn topic_body(p:&Painter,n:&Node<'_>,r:Rect,radius:f32,z:f32) {
         _=>{let mut pts=Vec::new();egui::epaint::tessellator::path::rounded_rectangle(&mut pts,r,egui::epaint::CornerRadiusF32::same(radius));pts},
     };
     p.add(egui::Shape::convex_polygon(path.clone(),n.fill,Stroke::NONE));
-    path.push(path[0]); patterned_line(p,path,border,n.border_pattern,z);
+    path.push(path[0]); patterned_line(p,path,border,&n.border_pattern,z);
 }
 
 pub(crate) fn paint_example_preview(p:&Painter,r:Rect,sheet:&Value) {
@@ -1691,14 +1848,14 @@ pub(crate) fn paint_example_preview(p:&Painter,r:Rect,sheet:&Value) {
     let z=(r.width()/bounds.width().max(1.)).min(r.height()/bounds.height().max(1.));
     let v=View{origin:r.center()-bounds.center().to_vec2()*z,z};
     let p=p.with_clip_rect(r);
-    for boundary in map.boundaries(&p) { boundary.paint(&p, v); }
+    for boundary in &map.boundaries { boundary.paint(&p, v); }
     draw_edges(&p,&map,v);
     draw_summaries(&p,&map,v,&[]);
     for rel in relationship_curves(&map, sheet) { rel.paint(&p, v, Color::WHITE); }
     for n in &map.nodes{draw_topic(&p,n,v,false,false,false,false,None,None,false,false);}
 }
 
-fn draw_topic(p:&Painter,n:&Node<'_>,v:View,selected:bool,drop:bool,near:bool,editing:bool,texture:Option<&egui::TextureHandle>,marker_source:Option<(&Value,&Document)>, dimmed:bool, dark_paper:bool) {
+fn draw_topic(p:&Painter,n:&Node,v:View,selected:bool,drop:bool,near:bool,editing:bool,texture:Option<&egui::TextureHandle>,marker_source:Option<(&Value,&Document)>, dimmed:bool, dark_paper:bool) {
     let r=v.rect(n.rect); let z=v.z;
     let radius=(if n.classic {8.} else if n.depth==0 {9.} else {6.})*z;
     if selected || drop || near {
@@ -1742,7 +1899,7 @@ fn draw_topic(p:&Painter,n:&Node<'_>,v:View,selected:bool,drop:bool,near:bool,ed
         if meta.y>0. {
             let mut x=content.center().x-meta.x*0.5;
             let mut icons=0.;
-            for id in crate::editor::marker_sidebar::topic_markers(n.data) {
+            for id in n.markers.iter().map(String::as_str) {
                 let rect=Rect::from_min_size(pos2(x,meta_y),Vec2::splat(14.*z));
                 if let Some((sheet,doc))=marker_source {crate::editor::marker_sidebar::paint_document_marker(p,rect,id,sheet,doc);}
                 else {crate::editor::marker_sidebar::paint_marker(p,rect,id);}
@@ -1817,11 +1974,12 @@ impl Relation<'_> {
         }
     }
 }
-fn relationship_curves<'a>(map:&Map<'_>,sheet:&'a Value) -> Vec<Relation<'a>> {
+fn relationship_curves<'a>(map:&Map,sheet:&'a Value) -> Vec<Relation<'a>> {
     let Some(rels)=sheet["relationships"].as_array().filter(|a|!a.is_empty()) else {return vec![];};
-    let lookup:HashMap<_,_>=map.nodes.iter().map(|n|(n.id(),n)).collect();
     rels.iter().filter_map(|rel| {
-        let a=lookup.get(field(rel,"end1Id"))?.rect;let target=lookup.get(field(rel,"end2Id"))?;let b=target.rect;
+        let a=map.index_of(field(rel,"end1Id")).map(|i|map.nodes[i].rect)?;
+        let target=map.index_of(field(rel,"end2Id")).map(|i|&map.nodes[i])?;
+        let b=target.rect;
         let d=b.center()-a.center();
         let bend=(d.length()*0.20).clamp(36.,140.);
         let normal=if d.length_sq()>1. { let v=d.normalized().rot90(); if v.y>0. {-v} else {v} } else {vec2(0.,-1.)};
@@ -1840,7 +1998,7 @@ fn relationship_curves<'a>(map:&Map<'_>,sheet:&'a Value) -> Vec<Relation<'a>> {
             }
         }
         let rim=|r:Rect, toward:Pos2| {let v=toward-r.center(); r.center()+v/(v.x.abs()/(r.width()*0.5)).max(v.y.abs()/(r.height()*0.5)).max(0.0001)};
-        let style = Style::new(map.theme,"relationship",rel);
+        let style = Style::new(&sheet["theme"],"relationship",rel);
         let mut stroke = style.stroke("line-color","line-width",Stroke::new(1.4_f32,rgb(0x7d738c)));
         if sheet["relationshipAutoColor"]=="follow-target-topic" {stroke.color=if target.fill.a()>=128 {target.fill} else {target.line.color};}
         Some(Relation{id:field(rel,"id"), ends:[field(rel,"end1Id"),field(rel,"end2Id")], base:[base_c1,base_c2], points:[rim(a,c1),c1,c2,rim(b,c2)],title:field(rel,"title"),stroke,
@@ -1852,11 +2010,28 @@ fn relationship_curves<'a>(map:&Map<'_>,sheet:&'a Value) -> Vec<Relation<'a>> {
 pub(crate) struct ExportNode {
     pub rect: Rect,
     pub title: String,
+    pub wrapped_lines: Vec<String>,
     pub shape: String,
     pub fill: Color,
     pub border: Stroke,
+    pub border_pattern: String,
     pub fg: Color,
     pub font: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub align: egui::Align,
+    pub pad: Vec2,
+    pub font_family: String,
+    pub cjk_font: String,
+    pub classic: bool,
+    pub depth: usize,
+    pub callout: bool,
+    pub image_member: Option<String>,
+    pub image_slot: Option<Rect>,
+    pub labels: String,
+    pub equation: Option<String>,
 }
 
 pub(crate) struct ExportEdge {
@@ -1867,6 +2042,7 @@ pub(crate) struct ExportEdge {
     pub stroke: Stroke,
     pub class: String,
     pub pattern: String,
+    pub endpoint: String,
 }
 
 pub(crate) struct ExportBoundary {
@@ -1876,6 +2052,8 @@ pub(crate) struct ExportBoundary {
     pub stroke: Stroke,
     pub text: Color,
     pub font: f32,
+    pub shape: String,
+    pub dashed: bool,
 }
 
 pub(crate) struct ExportRelation {
@@ -1901,10 +2079,10 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
     let p = ctx.debug_painter();
     let paper = Style::new(&sheet["theme"], "map", sheet).color("svg:fill").unwrap_or(Color::WHITE);
     let map = Map::build(&p, sheet, layout, palette);
-    let boundaries = map.boundaries(&p);
+    let boundaries = &map.boundaries;
     let relations = relationship_curves(&map, sheet);
     let mut bounds = map.bounds();
-    for b in &boundaries { bounds = bounds.union(b.rect); }
+    for b in boundaries { bounds = bounds.union(b.rect); }
     for rel in &relations { bounds = bounds.union(rel.bounds(&p)); }
     if !bounds.is_positive() {
         bounds = Rect::from_center_size(Pos2::ZERO, vec2(400., 240.));
@@ -1924,30 +2102,54 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         let (c1, c2) = if classic_curve { (a, b - vec2(dx * 1.35 * side, 0.)) } else { (a + vec2(dx * side, 0.), b - vec2(dx * side, 0.)) };
         edges.push(ExportEdge {
             from: a, to: b, c1, c2, stroke: n.line,
-            class: if n.line_class.is_empty() && n.classic && parent.depth > 0 { "roundedElbow".into() } else { n.line_class.to_owned() },
-            pattern: n.line_pattern.to_owned(),
+            class: if n.line_class.is_empty() && n.classic && parent.depth > 0 { "roundedElbow".into() } else { n.line_class.clone() },
+            pattern: n.line_pattern.clone(),
+            endpoint: n.endpoint.clone(),
         });
     }
 
     let mut summaries = Vec::new();
     for (i, owner) in map.nodes.iter().enumerate() {
         for s in &owner.summaries {
-            let topic = &map.nodes[s.index];
             let (pts, tip) = summary_path(&map, i, s);
-            let style = Style::new(map.theme, "summary", s.data);
-            let stroke = style.stroke("line-color", "line-width", Stroke::new(1.5_f32, topic.accent));
-            summaries.push((pts, tip, stroke));
+            summaries.push((pts, tip, s.stroke));
         }
     }
 
-    let nodes = map.nodes.iter().map(|n| ExportNode {
-        rect: n.rect,
-        title: n.title().to_owned(),
-        shape: n.shape.to_owned(),
-        fill: n.fill,
-        border: n.border,
-        fg: n.fg,
-        font: n.font,
+    let nodes = map.nodes.iter().map(|n| {
+        let galley = n.galley(&p, 1.);
+        let mut wrapped_lines: Vec<String> = galley.rows.iter().map(|r| r.text().to_owned()).collect();
+        if wrapped_lines.is_empty() {
+            wrapped_lines.push(n.title().to_owned());
+        }
+        let image_member = n.image.as_ref().map(|im| im.member.clone());
+        let image_slot = n.image.as_ref().map(|im| im.split(n.rect.shrink2(n.pad), 1.).0);
+        ExportNode {
+            rect: n.rect,
+            title: n.title().to_owned(),
+            wrapped_lines,
+            shape: n.shape.clone(),
+            fill: n.fill,
+            border: n.border,
+            border_pattern: n.border_pattern.clone(),
+            fg: n.fg,
+            font: n.font,
+            bold: n.bold,
+            italic: n.italic,
+            underline: n.underline,
+            strike: n.strike,
+            align: n.align,
+            pad: n.pad,
+            font_family: n.font_family.clone(),
+            cjk_font: n.cjk_font.clone(),
+            classic: n.classic,
+            depth: n.depth,
+            callout: n.callout,
+            image_member,
+            image_slot,
+            labels: n.labels.clone(),
+            equation: n.equation.clone(),
+        }
     }).collect();
 
     ExportScene {
@@ -1955,8 +2157,9 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         paper,
         nodes,
         edges,
-        boundaries: boundaries.into_iter().map(|b| ExportBoundary {
-            rect: b.rect, title: b.title.to_owned(), fill: b.fill, stroke: b.stroke, text: b.text, font: b.font,
+        boundaries: boundaries.iter().map(|b| ExportBoundary {
+            rect: b.rect, title: b.title.clone(), fill: b.fill, stroke: b.stroke, text: b.text, font: b.font,
+            shape: b.shape.clone(), dashed: b.dashed,
         }).collect(),
         summaries,
         relations: relations.into_iter().map(|r| ExportRelation {
@@ -1984,7 +2187,7 @@ pub(crate) fn export_shapes_ex(ctx: &egui::Context, sheet: &Value, _doc: &Docume
                 (n.id(), n.rect, branch)
             });
             crate::editor::zones::paint(&p, sheet, view.origin, view.z, floating_branches, vec![]);
-            for boundary in map.boundaries(&p) { boundary.paint(&p, view); }
+            for boundary in &map.boundaries { boundary.paint(&p, view); }
             draw_edges(&p, &map, view);
             draw_summaries(&p, &map, view, &[]);
             for rel in relations { rel.paint(&p, view, Color::WHITE); }
@@ -2040,7 +2243,7 @@ mod tests {
         let _=egui::Context::default().run(Default::default(),|ctx| {
             let p=ctx.debug_painter(); let map=Map::build(&p,&sheet,0,0); let leaf=&map.nodes[2];
             assert_eq!(leaf.rect.center(),pos2(400.,125.));
-            assert_eq!((leaf.fill,leaf.shape,leaf.font,leaf.line.width),(rgb(0xaadd33),"rect",24.,5.));
+            assert_eq!((leaf.fill,leaf.shape.as_str(),leaf.font,leaf.line.width),(rgb(0xaadd33),"rect",24.,5.));
             sheet["style"]["properties"]["multi-line-colors"]=json!("#227766 #3366cc");
             let themed=Map::build(&p,&sheet,0,0);
             assert_eq!(themed.nodes[1].fill,rgb(0x227766));
@@ -2492,7 +2695,7 @@ mod tests {
                 assert!(summary.font >= 30.);
                 assert!(summary.rect.left() > m.nodes[1].rect.right());
                 assert_eq!(summary.rect.center().y, m.nodes[1].rect.center().y);
-                let boundaries = m.boundaries(ui.painter());
+                let boundaries = &m.boundaries;
                 assert_eq!(boundaries.len(), 2);
                 assert!(boundaries[0].rect.contains(summary.rect.center()));
                 assert!(boundaries[1].rect.contains(m.nodes[1].rect.center()));
@@ -2732,5 +2935,137 @@ mod tests {
         assert!(near > a && near < 260.);
         assert!(branch_rail(a, 120., 1., 1.) < 120., "跨度很窄时竖线不能越过子主题边缘");
         assert!(branch_rail(a, 260., -1., 1.) < a, "左侧分支的竖线方向相反");
+    }
+
+    #[test]
+    fn layout_cache_hits_on_pan_zoom_and_invalidates_on_edit_or_style() {
+        let mut sheet = json!({
+            "id": "s1",
+            "rootTopic": {
+                "id": "r",
+                "title": "Root",
+                "children": { "attached": [{"id": "a", "title": "Alpha"}, {"id": "b", "title": "Beta"}] }
+            }
+        });
+        let doc = Document::demo();
+        let mut canvas = Canvas::default();
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let mut edit = None;
+        let mut run = |s: &Value, c: &mut Canvas| {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = c.show(ui, s, "r", &mut edit, &doc);
+                });
+            });
+        };
+        run(&sheet, &mut canvas);
+        assert_eq!(canvas.layout_builds, 1);
+
+        // Panning & zooming must reuse the cached layout without rebuilding.
+        canvas.pan += vec2(40., -20.);
+        canvas.zoom = 1.4;
+        run(&sheet, &mut canvas);
+        run(&sheet, &mut canvas);
+        assert_eq!(canvas.layout_builds, 1);
+
+        // Editing a title invalidates the sheet hash and rebuilds once.
+        sheet["rootTopic"]["children"]["attached"][0]["title"] = json!("Alpha Edited");
+        run(&sheet, &mut canvas);
+        assert_eq!(canvas.layout_builds, 2);
+
+        // Changing layout/palette invalidates the cache.
+        canvas.layout = 1;
+        run(&sheet, &mut canvas);
+        assert_eq!(canvas.layout_builds, 3);
+    }
+
+    #[test]
+    fn drag_preview_does_not_corrupt_cached_layout_rects() {
+        let sheet = json!({
+            "id": "s1",
+            "rootTopic": {
+                "id": "r",
+                "title": "Root",
+                "children": { "attached": [{"id": "a", "title": "Alpha"}, {"id": "b", "title": "Beta"}] }
+            }
+        });
+        let doc = Document::demo();
+        let mut canvas = Canvas::default();
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let mut edit = None;
+        let mut run = |c: &mut Canvas, events: Vec<egui::Event>| {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+                events,
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = c.show(ui, &sheet, "a", &mut edit, &doc);
+                });
+            });
+        };
+        run(&mut canvas, vec![]);
+        let orig_rect = canvas.cached_map_for(&sheet).unwrap().nodes[1].rect;
+        let screen_a = View { origin: Pos2::new(450., 300.) + canvas.pan, z: canvas.zoom }.screen(orig_rect.center());
+
+        // Start dragging node "a" across the canvas without releasing.
+        run(&mut canvas, vec![
+            egui::Event::PointerMoved(screen_a),
+            egui::Event::PointerButton { pos: screen_a, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        ]);
+        run(&mut canvas, vec![
+            egui::Event::PointerMoved(screen_a + vec2(120., 80.)),
+        ]);
+        // Cached rect must remain unmutated after the drag preview frame ends.
+        let after_drag_rect = canvas.cached_map_for(&sheet).unwrap().nodes[1].rect;
+        assert_eq!(orig_rect, after_drag_rect);
+        assert_eq!(canvas.layout_builds, 1);
+    }
+
+    #[test]
+    fn large_3000_node_map_reuses_cache_on_subsequent_frames() {
+        let mut children = Vec::with_capacity(3000);
+        for i in 0..300 {
+            let mut sub = Vec::with_capacity(9);
+            for j in 0..9 {
+                sub.push(json!({ "id": format!("n-{i}-{j}"), "title": format!("节点 {i}.{j}") }));
+            }
+            children.push(json!({
+                "id": format!("b-{i}"),
+                "title": format!("分支 {i}"),
+                "children": { "attached": sub }
+            }));
+        }
+        let sheet = json!({
+            "id": "large-3k",
+            "rootTopic": { "id": "root", "title": "3000 节点测试", "children": { "attached": children } }
+        });
+        let doc = Document::demo();
+        let mut canvas = Canvas::default();
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let mut edit = None;
+        let mut run = |c: &mut Canvas| {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = c.show(ui, &sheet, "root", &mut edit, &doc);
+                });
+            });
+        };
+        run(&mut canvas);
+        assert!(canvas.cached_map_for(&sheet).unwrap().nodes.len() >= 3000);
+        assert_eq!(canvas.layout_builds, 1);
+        canvas.pan += vec2(30., 15.);
+        run(&mut canvas);
+        run(&mut canvas);
+        assert_eq!(canvas.layout_builds, 1);
     }
 }

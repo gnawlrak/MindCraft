@@ -4,8 +4,78 @@ use crate::editor::{descend, text};
 use eframe::egui::{self, Color32, Pos2, Rect};
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExportOptions {
+    pub expand_folded: bool,
+    pub scale: f32,
+    pub transparent_bg: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            expand_folded: true,
+            scale: 2.0,
+            transparent_bg: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BatchExportFormat {
+    #[default]
+    Pdf,
+    Png,
+    Svg,
+    Markdown,
+}
+
+impl BatchExportFormat {
+    pub const ALL: [Self; 4] = [Self::Pdf, Self::Png, Self::Svg, Self::Markdown];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pdf => "PDF 矢量",
+            Self::Png => "PNG 图片",
+            Self::Svg => "SVG 矢量",
+            Self::Markdown => "Markdown",
+        }
+    }
+}
+
+pub struct BatchExportReport {
+    pub succeeded: usize,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+fn unfold_topic_recursive(node: &mut Value) {
+    if let Some(obj) = node.as_object_mut() {
+        if obj.get("branch").and_then(Value::as_str) == Some("folded") {
+            obj.remove("branch");
+        }
+        if let Some(children) = obj.get_mut("children").and_then(Value::as_object_mut) {
+            for group in ["attached", "detached", "summary", "callout"] {
+                if let Some(arr) = children.get_mut(group).and_then(Value::as_array_mut) {
+                    for child in arr {
+                        unfold_topic_recursive(child);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn expand_folded_sheet(sheet: &Value) -> Value {
+    let mut cloned = sheet.clone();
+    if let Some(root) = cloned.get_mut("rootTopic") {
+        unfold_topic_recursive(root);
+    }
+    cloned
+}
 
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -28,7 +98,15 @@ fn hex_color(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
-fn collect_markdown(node: &Value, depth: usize, out: &mut String) {
+fn collect_markdown(
+    node: &Value,
+    depth: usize,
+    doc: &Document,
+    asset_dir: Option<&str>,
+    seen_assets: &mut BTreeMap<String, String>,
+    assets: &mut Vec<(String, Vec<u8>)>,
+    out: &mut String,
+) {
     let title = node["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("未命名主题");
     let markers: Vec<&str> = node["markers"]
         .as_array()
@@ -60,6 +138,34 @@ fn collect_markdown(node: &Value, depth: usize, out: &mut String) {
     }
     out.push_str(&line);
     out.push('\n');
+    if let Some(dir) = asset_dir {
+        if let Some(src) = node["image"]["src"].as_str() {
+            if let Some(member) = Document::image_member(src) {
+                let filename = if let Some(existing) = seen_assets.get(member) {
+                    Some(existing.clone())
+                } else if let Some(bytes) = doc.read_resource_bytes(member) {
+                    let is_jpg = bytes.starts_with(&[0xFF, 0xD8])
+                        || member.to_ascii_lowercase().ends_with(".jpg")
+                        || member.to_ascii_lowercase().ends_with(".jpeg");
+                    let ext = if is_jpg { "jpg" } else { "png" };
+                    let name = format!("img_{}.{ext}", seen_assets.len() + 1);
+                    seen_assets.insert(member.to_owned(), name.clone());
+                    assets.push((name.clone(), bytes));
+                    Some(name)
+                } else {
+                    None
+                };
+                if let Some(fname) = filename {
+                    let indent = if depth < 3 && task_prefix.is_empty() {
+                        String::new()
+                    } else {
+                        "  ".repeat(depth)
+                    };
+                    out.push_str(&format!("{indent}![{title}]({dir}/{fname})\n"));
+                }
+            }
+        }
+    }
     if let Some(note) = node.pointer("/notes/plain/content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         for nl in note.lines() {
             out.push_str(&format!("> {nl}\n"));
@@ -68,14 +174,33 @@ fn collect_markdown(node: &Value, depth: usize, out: &mut String) {
     for group in ["attached", "detached", "summary", "callout"] {
         if let Some(arr) = node["children"][group].as_array() {
             for child in arr {
-                collect_markdown(child, depth + 1, out);
+                collect_markdown(child, depth + 1, doc, asset_dir, seen_assets, assets, out);
             }
         }
     }
 }
 
+#[allow(dead_code)]
 pub fn to_markdown(doc: &Document, sheet_index: Option<usize>) -> String {
+    to_markdown_inner(doc, sheet_index, None).0
+}
+
+pub fn to_markdown_with_assets(
+    doc: &Document,
+    sheet_index: Option<usize>,
+    asset_dir_name: &str,
+) -> (String, Vec<(String, Vec<u8>)>) {
+    to_markdown_inner(doc, sheet_index, Some(asset_dir_name))
+}
+
+fn to_markdown_inner(
+    doc: &Document,
+    sheet_index: Option<usize>,
+    asset_dir: Option<&str>,
+) -> (String, Vec<(String, Vec<u8>)>) {
     let mut out = String::new();
+    let mut seen_assets = BTreeMap::new();
+    let mut assets = Vec::new();
     let range = match sheet_index {
         Some(i) if i < doc.sheets.len() => i..i + 1,
         _ => 0..doc.sheets.len(),
@@ -87,12 +212,20 @@ pub fn to_markdown(doc: &Document, sheet_index: Option<usize>) -> String {
                 out.push_str(&format!("<!-- Sheet: {stitle} -->\n"));
             }
         }
-        collect_markdown(&doc.sheets[idx]["rootTopic"], 0, &mut out);
+        collect_markdown(
+            &doc.sheets[idx]["rootTopic"],
+            0,
+            doc,
+            asset_dir,
+            &mut seen_assets,
+            &mut assets,
+            &mut out,
+        );
         if idx + 1 < doc.sheets.len() && sheet_index.is_none() {
             out.push('\n');
         }
     }
-    out
+    (out, assets)
 }
 
 fn collect_opml(node: &Value, depth: usize, out: &mut String) {
@@ -206,6 +339,41 @@ pub fn to_svg(ctx: &egui::Context, sheet: &Value, layout: usize, palette: usize)
             "<path d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"{dash}/>\n",
             hex_color(edge.stroke.color), edge.stroke.width
         ));
+        let side = if edge.to.x >= edge.from.x { 1. } else { -1. };
+        let r = (edge.stroke.width * 2.2).clamp(3., 8.);
+        let tip = edge.to;
+        let col = hex_color(edge.stroke.color);
+        match edge.endpoint.as_str() {
+            "triangle" => svg.push_str(&format!(
+                "<polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" fill=\"{col}\"/>\n",
+                tip.x, tip.y, tip.x - side * r * 1.6, tip.y - r * 0.8, tip.x - side * r * 1.6, tip.y + r * 0.8
+            )),
+            "dot" => svg.push_str(&format!(
+                "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"{col}\"/>\n",
+                tip.x - side * r * 0.6, tip.y, r * 0.65
+            )),
+            "square" => svg.push_str(&format!(
+                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{col}\"/>\n",
+                tip.x - side * r * 0.6 - r * 0.65, tip.y - r * 0.65, r * 1.3, r * 1.3
+            )),
+            "diamond" => {
+                let cx = tip.x - side * r;
+                let cy = tip.y;
+                svg.push_str(&format!(
+                    "<polygon points=\"{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}\" fill=\"{col}\"/>\n",
+                    cx, cy - r * 0.85, cx + r, cy, cx, cy + r * 0.85, cx - r, cy
+                ));
+            }
+            "bar" => svg.push_str(&format!(
+                "<line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{col}\" stroke-width=\"{:.2}\"/>\n",
+                tip.x, tip.y - r * 0.9, tip.x, tip.y + r * 0.9, edge.stroke.width.max(1.2)
+            )),
+            "circle" => svg.push_str(&format!(
+                "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"#ffffff\" stroke=\"{col}\" stroke-width=\"{:.2}\"/>\n",
+                tip.x - side * r * 0.7, tip.y, r * 0.65, edge.stroke.width.max(1.1)
+            )),
+            _ => {}
+        }
     }
 
     for (pts, tip, stroke) in &scene.summaries {
@@ -421,47 +589,160 @@ pub fn to_thumbnail_png(sheet: &Value, doc: &Document, layout: usize, palette: u
     Some(out.into_inner())
 }
 
-pub fn to_pdf(_ctx: &egui::Context, sheet: &Value, doc: &Document, layout: usize, palette: usize) -> Result<Vec<u8>, String> {
-    let rgba = render_rgba_bounded(sheet, doc, layout, palette, 4096., 2.0, false)?;
-    let px_w = rgba.width();
-    let px_h = rgba.height();
-    let pt_w = (px_w as f32 * 0.5).max(72.);
-    let pt_h = (px_h as f32 * 0.5).max(72.);
-    let rgb = image::DynamicImage::ImageRgba8(rgba).to_rgb8();
-    let mut jpg = Cursor::new(Vec::new());
-    rgb.write_to(&mut jpg, ImageFormat::Jpeg).map_err(|e| e.to_string())?;
-    let jpg_bytes = jpg.into_inner();
-
-    let mut pdf = Vec::<u8>::new();
-    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-    let mut offsets = Vec::new();
-    let push_obj = |pdf: &mut Vec<u8>, offsets: &mut Vec<usize>, body: &[u8]| {
-        offsets.push(pdf.len());
-        let id = offsets.len();
-        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
-        pdf.extend_from_slice(body);
-        pdf.extend_from_slice(b"\nendobj\n");
-    };
-
-    push_obj(&mut pdf, &mut offsets, b"<< /Type /Catalog /Pages 2 0 R >>");
-    push_obj(&mut pdf, &mut offsets, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    push_obj(&mut pdf, &mut offsets, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pt_w:.2} {pt_h:.2}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>").as_bytes());
-
-    offsets.push(pdf.len());
-    pdf.extend_from_slice(format!("4 0 obj\n<< /Type /XObject /Subtype /Image /Width {px_w} /Height {px_h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpg_bytes.len()).as_bytes());
-    pdf.extend_from_slice(&jpg_bytes);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n");
-
-    let content = format!("q {pt_w:.2} 0 0 {pt_h:.2} 0 0 cm /Im0 Do Q\n");
-    push_obj(&mut pdf, &mut offsets, format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).as_bytes());
-
-    let xref_pos = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
-    for off in &offsets {
-        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+pub fn to_svg_ex(ctx: &egui::Context, sheet: &Value, layout: usize, palette: usize, expand_folded: bool) -> String {
+    if expand_folded {
+        let unfolded = expand_folded_sheet(sheet);
+        to_svg(ctx, &unfolded, layout, palette)
+    } else {
+        to_svg(ctx, sheet, layout, palette)
     }
-    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n", offsets.len() + 1).as_bytes());
-    Ok(pdf)
+}
+
+pub fn to_png_ex(ctx: &egui::Context, sheet: &Value, doc: &Document, layout: usize, palette: usize, scale: f32, transparent_bg: bool, expand_folded: bool) -> Result<Vec<u8>, String> {
+    if expand_folded {
+        let unfolded = expand_folded_sheet(sheet);
+        to_png_with_bg(ctx, &unfolded, doc, layout, palette, scale, transparent_bg)
+    } else {
+        to_png_with_bg(ctx, sheet, doc, layout, palette, scale, transparent_bg)
+    }
+}
+
+pub fn to_pdf(ctx: &egui::Context, sheet: &Value, doc: &Document, layout: usize, palette: usize) -> Result<Vec<u8>, String> {
+    crate::pdf_export::to_vector_pdf_pages(ctx, doc, std::slice::from_ref(sheet), layout, palette)
+}
+
+pub fn to_pdf_ex(ctx: &egui::Context, sheet: &Value, doc: &Document, layout: usize, palette: usize, expand_folded: bool) -> Result<Vec<u8>, String> {
+    if expand_folded {
+        let unfolded = expand_folded_sheet(sheet);
+        crate::pdf_export::to_vector_pdf_pages(ctx, doc, std::slice::from_ref(&unfolded), layout, palette)
+    } else {
+        to_pdf(ctx, sheet, doc, layout, palette)
+    }
+}
+
+pub fn to_pdf_all_sheets(ctx: &egui::Context, doc: &Document, layout: usize, palette: usize, expand_folded: bool) -> Result<Vec<u8>, String> {
+    if expand_folded {
+        let unfolded: Vec<Value> = doc.sheets.iter().map(expand_folded_sheet).collect();
+        crate::pdf_export::to_vector_pdf_pages(ctx, doc, &unfolded, layout, palette)
+    } else {
+        crate::pdf_export::to_vector_pdf_pages(ctx, doc, &doc.sheets, layout, palette)
+    }
+}
+
+fn open_for_batch(path: &Path) -> Result<Document, String> {
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("MindCraft");
+    match ext.as_str() {
+        "xmind" | "" => Document::open(path),
+        "md" | "markdown" => {
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            Ok(crate::import::import_markdown(&text, stem))
+        }
+        "opml" => {
+            let xml = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            crate::import::import_opml(&xml, stem)
+        }
+        "mm" => {
+            let xml = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            crate::import::import_freemind(&xml, stem)
+        }
+        other => Err(format!("不支持的格式 .{other}")),
+    }
+}
+
+pub fn batch_export_files(
+    ctx: &egui::Context,
+    paths: &[PathBuf],
+    dest_dir: &Path,
+    format: BatchExportFormat,
+    opts: &ExportOptions,
+) -> BatchExportReport {
+    let mut succeeded = 0;
+    let mut failed = Vec::new();
+    let mut used_stems = BTreeSet::new();
+
+    for path in paths {
+        let base_raw = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("MindCraft");
+        let mut stem = base_raw.to_owned();
+        let mut suffix = 2usize;
+        while !used_stems.insert(stem.clone()) {
+            stem = format!("{base_raw}_{suffix}");
+            suffix += 1;
+        }
+
+        let doc = match open_for_batch(path) {
+            Ok(d) if !d.sheets.is_empty() => d,
+            Ok(_) => {
+                failed.push((path.clone(), "文件没有画布".into()));
+                continue;
+            }
+            Err(e) => {
+                failed.push((path.clone(), e));
+                continue;
+            }
+        };
+
+        let res: Result<(), String> = match format {
+            BatchExportFormat::Pdf => to_pdf_all_sheets(ctx, &doc, 0, 0, opts.expand_folded)
+                .and_then(|bytes| std::fs::write(dest_dir.join(format!("{stem}.pdf")), bytes).map_err(|e| e.to_string())),
+            BatchExportFormat::Png => {
+                let multi = doc.sheets.len() > 1;
+                let mut err = Ok(());
+                for (i, sheet) in doc.sheets.iter().enumerate() {
+                    let name = if multi { format!("{stem}_{}.png", i + 1) } else { format!("{stem}.png") };
+                    if let Err(e) = to_png_ex(ctx, sheet, &doc, 0, 0, opts.scale, opts.transparent_bg, opts.expand_folded)
+                        .and_then(|bytes| std::fs::write(dest_dir.join(name), bytes).map_err(|e| e.to_string()))
+                    {
+                        err = Err(e);
+                        break;
+                    }
+                }
+                err
+            }
+            BatchExportFormat::Svg => {
+                let multi = doc.sheets.len() > 1;
+                let mut err = Ok(());
+                for (i, sheet) in doc.sheets.iter().enumerate() {
+                    let name = if multi { format!("{stem}_{}.svg", i + 1) } else { format!("{stem}.svg") };
+                    let svg = to_svg_ex(ctx, sheet, 0, 0, opts.expand_folded);
+                    if let Err(e) = std::fs::write(dest_dir.join(name), svg.into_bytes()) {
+                        err = Err(e.to_string());
+                        break;
+                    }
+                }
+                err
+            }
+            BatchExportFormat::Markdown => {
+                let asset_dir_name = format!("{stem}_assets");
+                let (md, assets) = to_markdown_with_assets(&doc, None, &asset_dir_name);
+                let mut res = std::fs::write(dest_dir.join(format!("{stem}.md")), md.into_bytes()).map_err(|e| e.to_string());
+                if res.is_ok() && !assets.is_empty() {
+                    let asset_dir = dest_dir.join(&asset_dir_name);
+                    res = std::fs::create_dir_all(&asset_dir).map_err(|e| e.to_string());
+                    if res.is_ok() {
+                        for (fname, bytes) in assets {
+                            if let Err(e) = std::fs::write(asset_dir.join(fname), bytes) {
+                                res = Err(e.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+                res
+            }
+        };
+
+        match res {
+            Ok(()) => succeeded += 1,
+            Err(e) => failed.push((path.clone(), e)),
+        }
+    }
+
+    BatchExportReport { succeeded, failed }
 }
 
 pub fn to_docx(doc: &Document) -> Result<Vec<u8>, String> {
@@ -751,5 +1032,109 @@ mod tests {
         let trans_img = image::load_from_memory(&trans_png).unwrap().to_rgba8();
         assert_eq!(trans_img.get_pixel(0, 0).0[3], 0);
         assert!(trans_img.pixels().any(|p| p.0[3] > 200));
+    }
+
+    #[test]
+    fn vector_pdf_supports_cjk_and_multiple_pages() {
+        let mut doc = Document::demo();
+        let mut second = doc.sheets[0].clone();
+        second["id"] = serde_json::json!("sheet-2");
+        second["rootTopic"]["title"] = serde_json::json!("第二页中文节点");
+        doc.sheets.push(second);
+
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+
+        let pdf = to_pdf_all_sheets(&ctx, &doc, 0, 0, true).unwrap();
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        assert!(pdf.ends_with(b"%%EOF\n"));
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Count 2"), "multi-page PDF must declare /Count 2");
+        assert!(text.contains("/FlateDecode"), "vector streams must be compressed");
+        assert!(!text.contains("/Im0"), "pure text map should not fall back to full-page JPEG");
+    }
+
+    #[test]
+    fn expand_folded_sheet_reveals_collapsed_branches_in_exports() {
+        let sheet = serde_json::json!({
+            "id": "s1",
+            "rootTopic": {
+                "id": "r",
+                "title": "Root",
+                "children": {
+                    "attached": [{
+                        "id": "a",
+                        "title": "FoldedParent",
+                        "branch": "folded",
+                        "children": {
+                            "attached": [{"id": "h", "title": "HiddenChildTitle"}]
+                        }
+                    }]
+                }
+            }
+        });
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+
+        let folded_svg = to_svg_ex(&ctx, &sheet, 0, 0, false);
+        assert!(!folded_svg.contains("HiddenChildTitle"));
+
+        let expanded_svg = to_svg_ex(&ctx, &sheet, 0, 0, true);
+        assert!(expanded_svg.contains("HiddenChildTitle"));
+    }
+
+    #[test]
+    fn markdown_with_assets_extracts_embedded_images() {
+        let mut doc = Document::demo();
+        let pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([217, 70, 78, 255]));
+        let src = doc.embed_art(pixels).unwrap();
+        doc.sheets[0]["rootTopic"]["image"] = serde_json::json!({ "src": src });
+
+        let (md, assets) = to_markdown_with_assets(&doc, Some(0), "demo_assets");
+        assert_eq!(assets.len(), 1);
+        assert!(assets[0].0.ends_with(".png"));
+        assert!(md.contains("![城市漫步](demo_assets/img_1.png)"));
+    }
+
+    #[test]
+    fn batch_export_files_writes_unique_outputs_for_all_formats() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mindcraft-batch-test-{}-{nonce}", std::process::id()));
+        let src_a = dir.join("a");
+        let src_b = dir.join("b");
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&src_a).unwrap();
+        std::fs::create_dir_all(&src_b).unwrap();
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut doc = Document::demo();
+        let pixels = image::RgbaImage::from_pixel(3, 3, image::Rgba([10, 20, 30, 255]));
+        let img_src = doc.embed_art(pixels).unwrap();
+        doc.sheets[0]["rootTopic"]["image"] = serde_json::json!({ "src": img_src });
+        let file1 = src_a.join("map.xmind");
+        let file2 = src_b.join("map.xmind");
+        doc.save(&file1).unwrap();
+        doc.save(&file2).unwrap();
+
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        let opts = ExportOptions::default();
+
+        let pdf_report = batch_export_files(&ctx, &[file1.clone(), file2.clone()], &out_dir, BatchExportFormat::Pdf, &opts);
+        assert_eq!(pdf_report.succeeded, 2);
+        assert!(pdf_report.failed.is_empty());
+        assert!(out_dir.join("map.pdf").exists());
+        assert!(out_dir.join("map_2.pdf").exists());
+
+        let md_report = batch_export_files(&ctx, &[file1], &out_dir, BatchExportFormat::Markdown, &opts);
+        assert_eq!(md_report.succeeded, 1);
+        assert!(out_dir.join("map.md").exists());
+        assert!(out_dir.join("map_assets/img_1.png").exists());
     }
 }

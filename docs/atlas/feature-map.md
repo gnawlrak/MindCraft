@@ -2,10 +2,10 @@
 
 | Feature | Primary Modules | Key Tests |
 | --- | --- | --- |
-| Home Library & Templates | `library.rs`, `templates.rs` | `library::tests::*`, `templates::tests::*` |
+| Home Library, Templates & Batch Export | `library.rs`, `templates.rs`, `export.rs` | `library::tests::*`, `templates::tests::*` |
 | Multi-Tab & Global Shortcuts | `workspace.rs` | `workspace::tests::command_shortcuts_switch_and_close_tabs` |
 | Editor 44pt Toolbar, 28pt Status Bar & Sidebars | `interface.rs`, `editor.rs` | `interface::chrome_tests::*` |
-| Mind Map Canvas & Layouts | `canvas.rs`, `layouts.rs`, `navigation.rs`, `zones.rs` | `canvas::tests::*`, `layouts::tests::*`, `editor::zones::tests::*` |
+| Mind Map Canvas, Layout Cache & Layouts | `canvas.rs`, `layouts.rs`, `navigation.rs`, `zones.rs` | `canvas::tests::*` (`layout_cache_hits_*`, `drag_preview_*`, `large_3000_node_*`), `layouts::tests::*`, `editor::zones::tests::*` |
 | Format Inspector (2-tab `样式`/`画布`) & Font Catalog | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs`, `fonts.rs` | `editor::format_sidebar::tests::*`, `fonts::tests::*` |
 | Branch Styles (5 line shapes × 7 arrow ends × 6 line patterns) | `canvas.rs` (`branch_rail`, `draw_endpoint`, `patterned_line`, `dashed_polyline`), `format_sidebar.rs`, `topic_inspector.rs`, `export.rs` | `canvas::tests::every_branch_option_in_the_inspector_is_handled_by_the_painter`, `canvas::tests::dash_patterns_keep_their_own_rhythm`, `canvas::tests::bracket_rail_sits_next_to_the_parent_and_siblings_share_it` |
 | Slide Sidebar & Preview | `slide_sidebar.rs` | `editor::slide_sidebar::tests::*` |
@@ -16,5 +16,5 @@
 | Gantt Chart (Real Calendar Dates) | `gantt.rs`, `task_sidebar.rs` | `gantt::tests::*`, `editor::task_sidebar::tests::*` |
 | Search & Replace | `search_sidebar.rs` | `editor::search_sidebar::tests::*` |
 | Settings Modal (macOS Left-Rail) | `settings.rs` | `settings::tests::*` |
-| `.xmind` Persistence, Thumbnails & Export | `document.rs`, `import.rs`, `export.rs` | `document::tests::*`, `import::tests::*`, `export::tests::*` |
+| `.xmind` Persistence, Thumbnails & Export Suite (Vector PDF, MD Assets, Auto-Expand, Batch) | `document.rs`, `import.rs`, `export.rs`, `pdf_export.rs` | `document::tests::*`, `import::tests::*`, `export::tests::*` |
 | macOS Window & Finder Open | `macos_window.rs` | `macos_window::tests::*` |

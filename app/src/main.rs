@@ -12,6 +12,7 @@ mod macos_window;
 mod math;
 mod outliner;
 mod paths;
+mod pdf_export;
 mod pitch;
 mod recovery;
 mod settings;

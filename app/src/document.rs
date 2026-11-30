@@ -189,6 +189,19 @@ impl Document {
         std::borrow::Cow::Owned(sheets)
     }
 
+    pub(crate) fn read_resource_bytes(&self, member: &str) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.added_images.get(member) {
+            return Some(bytes.as_ref().clone());
+        }
+        let backing = self.archive.as_ref()?;
+        let mut archive = ZipArchive::new(Cursor::new(backing.as_slice())).ok()?;
+        let entry = archive.by_name(member).ok()?;
+        if entry.encrypted() || entry.size() > IMAGE_LIMIT {
+            return None;
+        }
+        read_limited(entry, IMAGE_LIMIT, "image").ok()
+    }
+
     pub(crate) fn image_job(&self, member: &str) -> Option<impl FnOnce() -> Option<image::RgbaImage> + Send + 'static> {
         let backing = self.archive.clone();
         let added = self.added_images.get(member).cloned();

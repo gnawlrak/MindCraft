@@ -74,7 +74,20 @@ impl Page {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Choice { New, Open, Path(PathBuf), Demo, Template(String), Resume, Settings }
+pub enum Choice {
+    New,
+    Open,
+    Path(PathBuf),
+    Demo,
+    Template(String),
+    Resume,
+    Settings,
+    BatchExport {
+        paths: Vec<PathBuf>,
+        format: crate::export::BatchExportFormat,
+        expand_folded: bool,
+    },
+}
 
 #[derive(Clone)]
 struct Entry { path: PathBuf, favorite: bool, removed: bool }
@@ -95,6 +108,10 @@ pub struct Library {
     warning: Option<&'static str>,
     previews: HashMap<PathBuf, Option<TextureHandle>>,
     pending: Option<(PathBuf, mpsc::Receiver<Option<ColorImage>>)>,
+    pub batch_mode: bool,
+    pub batch_selected: BTreeSet<PathBuf>,
+    pub batch_format: crate::export::BatchExportFormat,
+    pub status_notice: Option<String>,
 }
 
 fn store_path() -> Option<PathBuf> {
@@ -140,6 +157,10 @@ impl Library {
             warning: None,
             previews: HashMap::new(),
             pending: None,
+            batch_mode: false,
+            batch_selected: BTreeSet::new(),
+            batch_format: crate::export::BatchExportFormat::Pdf,
+            status_notice: None,
         }
     }
 
@@ -206,6 +227,10 @@ impl Library {
 
     fn navigate(&mut self, page:Page) {
         self.page=page; self.query.clear(); self.searching=false; self.focus_search=false;self.selected=None;
+        if matches!(page, Page::Examples | Page::Removed) {
+            self.batch_mode = false;
+            self.batch_selected.clear();
+        }
     }
 
     fn cards(&self)->Vec<(Choice,String,bool)> {
@@ -347,6 +372,35 @@ impl Library {
             glyph(ui, search_btn.center(), if self.searching { '\u{e1b1}' } else { '\u{e154}' }, 15., pal.text);
             if sr.clicked() { self.searching = !self.searching; self.focus_search = self.searching; if !self.searching { self.query.clear(); } }
 
+            if !self.searching && matches!(self.page, Page::Recent | Page::All | Page::Stars) {
+                let batch_btn = Rect::from_min_size(pos2(search_btn.left() - 88., top + 11.), vec2(80., 30.));
+                let br = click(ui, batch_btn, "批量导出");
+                let active = self.batch_mode;
+                ui.painter().rect(
+                    batch_btn,
+                    8.,
+                    if active { pal.selected } else if br.hovered() { pal.selected } else { pal.search_bg },
+                    Stroke::new(1_f32, if active { pal.accent } else { pal.card_border }),
+                    StrokeKind::Inside,
+                );
+                crate::interface::paint_centered(
+                    ui.painter(),
+                    batch_btn.center(),
+                    ui.painter().layout_no_wrap(
+                        if active { "取消批量" } else { "批量导出" }.into(),
+                        FontId::proportional(12.),
+                        if active { pal.accent } else { pal.text },
+                    ),
+                    if active { pal.accent } else { pal.text },
+                );
+                if br.clicked() {
+                    self.batch_mode = !self.batch_mode;
+                    if !self.batch_mode {
+                        self.batch_selected.clear();
+                    }
+                }
+            }
+
             if self.searching {
                 let search = Rect::from_min_max(pos2((search_btn.left() - 220.).max(x + 90.), top + 11.), pos2(search_btn.left() - 8., top + 41.));
                 ui.painter().rect(search, 8., pal.search_bg, Stroke::new(1_f32, pal.card_border), StrokeKind::Inside);
@@ -365,8 +419,69 @@ impl Library {
                     });
                 });
             }
-            let area = Rect::from_min_max(pos2(x, top + topbar_h + 18.), pos2(right, bounds.bottom() - 16.));
             let cards = self.cards();
+            let mut grid_top = top + topbar_h + 18.;
+            if self.batch_mode {
+                let bar = Rect::from_min_max(pos2(x, top + topbar_h + 10.), pos2(right, top + topbar_h + 44.));
+                ui.painter().rect(bar, 8., pal.side, Stroke::new(1_f32, pal.line), StrokeKind::Inside);
+                let all_paths: Vec<PathBuf> = cards.iter().filter_map(|(c, _, _)| match c {
+                    Choice::Path(p) => Some(p.clone()),
+                    _ => None,
+                }).collect();
+                ui.scope_builder(UiBuilder::new().max_rect(bar.shrink2(vec2(10., 4.))), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.label(RichText::new(format!("已选 {} 个", self.batch_selected.len())).size(12.).color(pal.text));
+                        if ui.small_button("全选").clicked() {
+                            self.batch_selected = all_paths.iter().cloned().collect();
+                        }
+                        if ui.small_button("清空").clicked() {
+                            self.batch_selected.clear();
+                        }
+                        ui.separator();
+                        for fmt in crate::export::BatchExportFormat::ALL {
+                            if ui.selectable_label(self.batch_format == fmt, fmt.label()).clicked() {
+                                self.batch_format = fmt;
+                            }
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("完成").clicked() {
+                                self.batch_mode = false;
+                                self.batch_selected.clear();
+                            }
+                            let can_export = !self.batch_selected.is_empty();
+                            let export_btn = ui.add_enabled(
+                                can_export,
+                                egui::Button::new(RichText::new("导出到文件夹…").color(Color32::WHITE).size(12.))
+                                    .fill(if can_export { pal.accent } else { pal.muted }),
+                            );
+                            if export_btn.clicked() {
+                                choice = Some(Choice::BatchExport {
+                                    paths: self.batch_selected.iter().cloned().collect(),
+                                    format: self.batch_format,
+                                    expand_folded: self.settings.export_expand_folded,
+                                });
+                            }
+                        });
+                    });
+                });
+                grid_top = bar.bottom() + 12.;
+            }
+            if let Some(notice) = self.status_notice.clone() {
+                let banner = Rect::from_min_max(pos2(x, grid_top - 4.), pos2(right, grid_top + 24.));
+                ui.painter().rect(banner, 6., pal.selected, Stroke::new(1_f32, pal.accent), StrokeKind::Inside);
+                ui.scope_builder(UiBuilder::new().max_rect(banner.shrink2(vec2(10., 2.))), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.label(RichText::new(notice).size(12.).color(pal.text));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("×").clicked() {
+                                self.status_notice = None;
+                            }
+                        });
+                    });
+                });
+                grid_top = banner.bottom() + 10.;
+            }
+            let area = Rect::from_min_max(pos2(x, grid_top), pos2(right, bounds.bottom() - 16.));
             ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                 if let Some(msg) = self.warning { ui.colored_label(pal.muted, msg); }
                 if cards.is_empty() {
@@ -411,13 +526,33 @@ impl Library {
                                     } else { glyph(ui, r.center(), '\u{e0d0}', 29., Color32::from_gray(158)); },
                                     _ => glyph(ui, r.center(), '\u{e0d0}', 29., Color32::from_gray(158))
                                 }
-                                let selected = self.selected.as_ref() == Some(action);
+                                let batch_checked = matches!(action, Choice::Path(p) if self.batch_mode && self.batch_selected.contains(p));
+                                let selected = batch_checked || self.selected.as_ref() == Some(action);
                                 if hit.hovered() || hit.has_focus() || selected {
                                     p.rect_stroke(r, 11., Stroke::new(2.0_f32, if selected { pal.accent } else { pal.muted }), StrokeKind::Inside);
                                 } else {
                                     p.rect_stroke(r, 11., Stroke::new(1.0_f32, pal.card_border), StrokeKind::Inside);
                                 }
-                                if hit.clicked() && self.page != Page::Removed {
+                                if self.batch_mode {
+                                    if let Choice::Path(path) = action {
+                                        let cb = Rect::from_min_size(r.left_top() + vec2(6., 6.), vec2(20., 20.));
+                                        p.rect(
+                                            cb,
+                                            5.,
+                                            if batch_checked { pal.accent } else { pal.side },
+                                            Stroke::new(1.2_f32, if batch_checked { pal.accent } else { pal.card_border }),
+                                            StrokeKind::Inside,
+                                        );
+                                        if batch_checked {
+                                            glyph(ui, cb.center(), '\u{e070}', 12., Color32::WHITE);
+                                        }
+                                        if hit.clicked() {
+                                            if !self.batch_selected.remove(path) {
+                                                self.batch_selected.insert(path.clone());
+                                            }
+                                        }
+                                    }
+                                } else if hit.clicked() && self.page != Page::Removed {
                                     let keyboard = !hit.clicked_by(PointerButton::Primary);
                                     if *action == Choice::New || keyboard || (selected && hit.double_clicked()) { choice = Some(action.clone()); }
                                     else { self.selected = Some(action.clone()); hit.request_focus(); }
@@ -622,5 +757,30 @@ mod tests {
         lib.toggle_star(&Choice::Template("okr-plan".into()));
         lib.navigate(Page::Stars);
         assert!(lib.cards().iter().any(|(c, _, fav)| c == &Choice::Template("okr-plan".into()) && *fav));
+    }
+
+    #[test]
+    fn batch_export_mode_selects_multiple_files_and_emits_choice() {
+        let mut lib = Library::load(None);
+        let p1 = PathBuf::from("/tmp/one.xmind");
+        let p2 = PathBuf::from("/tmp/two.xmind");
+        lib.entries.push(Entry { path: p1.clone(), favorite: false, removed: false });
+        lib.entries.push(Entry { path: p2.clone(), favorite: false, removed: false });
+        lib.batch_mode = true;
+        lib.batch_selected.insert(p1.clone());
+        lib.batch_selected.insert(p2.clone());
+        lib.batch_format = crate::export::BatchExportFormat::Svg;
+
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(FontFamily::Name("lucide".into()), fonts.families[&FontFamily::Proportional].clone());
+        ctx.set_fonts(fonts);
+
+        let mut emitted = None;
+        let _ = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 768.))), ..Default::default() }, |ctx| {
+            emitted = lib.show(ctx, false);
+        });
+        assert_eq!(emitted, None);
+        assert_eq!(lib.batch_selected.len(), 2);
     }
 }

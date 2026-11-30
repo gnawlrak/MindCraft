@@ -735,13 +735,19 @@ impl Editor {
                             }
                         }
                         let export = tool(ui, '\u{e158}', "", "分享与导出", false, true);
-                        popup(ui, &export, false, 210., |ui| {
+                        popup(ui, &export, false, 236., |ui| {
                             if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() { self.save(true); }
+                            menu_sep(ui);
+                            if menu_check(ui, "导出时自动展开折叠", self.export_expand_folded).clicked() {
+                                self.export_expand_folded = !self.export_expand_folded;
+                                ctx.data_mut(|d| d.insert_temp(Id::new("toggle-export-expand-folded"), true));
+                            }
                             menu_sep(ui);
                             for (label, ext) in [
                                 ("导出 PNG 图片…", "png"),
                                 ("导出 SVG 矢量图…", "svg"),
                                 ("导出 PDF…", "pdf"),
+                                ("导出全部画布为 PDF…", "pdf-all"),
                                 ("导出 Markdown (.md)…", "md"),
                                 ("导出 Word (.docx)…", "docx"),
                                 ("导出 Excel (.xlsx)…", "xlsx"),

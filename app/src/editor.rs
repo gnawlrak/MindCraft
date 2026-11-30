@@ -785,6 +785,7 @@ pub struct Editor {
     pub date_format: crate::settings::DateFormat,
     pub default_task_days: u64,
     pub export_transparent_bg: bool,
+    pub export_expand_folded: bool,
     pub save_thumbnail: bool,
     pub just_saved: Option<PathBuf>,
     pub(crate) last_message: String,
@@ -842,6 +843,7 @@ impl Editor {
             date_format: crate::settings::DateFormat::Iso,
             default_task_days: 1,
             export_transparent_bg: false,
+            export_expand_folded: true,
             save_thumbnail: true,
             just_saved: None,
             last_message: String::new(),
@@ -2084,19 +2086,56 @@ impl Editor {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| text(self.root(), "title"));
         let title = if title.is_empty() { "MindCraft" } else { title };
+        let save_ext = if ext == "pdf-all" { "pdf" } else { ext };
         let Some(dest) = rfd::FileDialog::new()
-            .add_filter(ext.to_ascii_uppercase(), &[ext])
-            .set_file_name(format!("{title}.{ext}"))
+            .add_filter(save_ext.to_ascii_uppercase(), &[save_ext])
+            .set_file_name(format!("{title}.{save_ext}"))
             .save_file()
         else {
             return;
         };
+        if ext == "md" {
+            let stem = dest
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("MindCraft");
+            let asset_dir_name = format!("{stem}_assets");
+            let (md, assets) = crate::export::to_markdown_with_assets(&self.doc, Some(self.index), &asset_dir_name);
+            let mut res = std::fs::write(&dest, md.into_bytes()).map_err(|e| e.to_string());
+            if res.is_ok() && !assets.is_empty() {
+                if let Some(parent) = dest.parent() {
+                    let asset_dir = parent.join(&asset_dir_name);
+                    res = std::fs::create_dir_all(&asset_dir).map_err(|e| e.to_string());
+                    if res.is_ok() {
+                        for (fname, bytes) in &assets {
+                            if let Err(e) = std::fs::write(asset_dir.join(fname), bytes) {
+                                res = Err(e.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            match res {
+                Ok(()) => {
+                    let fname = dest.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    self.message = if assets.is_empty() {
+                        format!("已导出 {fname}")
+                    } else {
+                        format!("已导出 {fname}（含 {} 张图片）", assets.len())
+                    };
+                }
+                Err(e) => self.message = format!("导出失败：{e}"),
+            }
+            return;
+        }
         let result: Result<Vec<u8>, String> = match ext {
-            "md" => Ok(crate::export::to_markdown(&self.doc, Some(self.index)).into_bytes()),
             "opml" => Ok(crate::export::to_opml(&self.doc).into_bytes()),
-            "svg" => Ok(crate::export::to_svg(ctx, self.sheet(), self.canvas.layout, self.canvas.palette).into_bytes()),
-            "png" => crate::export::to_png_with_bg(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_scale, self.export_transparent_bg),
-            "pdf" => crate::export::to_pdf(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette),
+            "svg" => Ok(crate::export::to_svg_ex(ctx, self.sheet(), self.canvas.layout, self.canvas.palette, self.export_expand_folded).into_bytes()),
+            "png" => crate::export::to_png_ex(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_scale, self.export_transparent_bg, self.export_expand_folded),
+            "pdf" => crate::export::to_pdf_ex(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_expand_folded),
+            "pdf-all" => crate::export::to_pdf_all_sheets(ctx, &self.doc, self.canvas.layout, self.canvas.palette, self.export_expand_folded),
             "docx" => crate::export::to_docx(&self.doc),
             "xlsx" => crate::export::to_xlsx(&self.doc),
             "pptx" => crate::export::to_pptx(&self.doc),

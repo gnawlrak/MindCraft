@@ -7,8 +7,14 @@ impl Canvas {
 
     pub fn sibling_in_direction(&self, sheet:&Value, id:&str, key:Key) -> Option<(String,bool)> {
         let resolve=|ctx:&eframe::egui::Context| {
-            let map=Map::build(&ctx.debug_painter(),sheet,self.layout,self.palette);
-            let i=map.nodes.iter().position(|n|n.id()==id)?;
+            let owned;
+            let map = if let Some(cached) = self.cached_map_for(sheet) {
+                cached
+            } else {
+                owned = Map::build(&ctx.debug_painter(),sheet,self.layout,self.palette);
+                &owned
+            };
+            let i=map.index_of(id)?;
             let siblings=&map.nodes[map.nodes[i].parent?].kids;
             let index=siblings.iter().position(|&j|j==i)?;
             let j=target(&map,i,key).filter(|k|siblings.contains(k)).or_else(||{
@@ -40,7 +46,13 @@ impl Canvas {
         };
         let vertical = true;
         let resolve = |ctx: &eframe::egui::Context| {
-            let map = Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette);
+            let owned;
+            let map = if let Some(cached) = self.cached_map_for(sheet) {
+                cached
+            } else {
+                owned = Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette);
+                &owned
+            };
             map.reorder_target(id, delta, vertical)
                 .map(|(anchor, after)| Action::Beside(id.to_owned(), anchor, after))
         };
@@ -52,9 +64,15 @@ impl Canvas {
     }
     pub fn arrow_target(&mut self, sheet: &Value, id: &str, key: Key) -> Option<String> {
         let resolve = |ctx: &eframe::egui::Context| {
-            let map = Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette);
-            let from = map.nodes.iter().position(|n| n.id() == id)?;
-            Some(map.nodes[target(&map, from, key)?].id().to_owned())
+            let owned;
+            let map = if let Some(cached) = self.cached_map_for(sheet) {
+                cached
+            } else {
+                owned = Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette);
+                &owned
+            };
+            let from = map.index_of(id)?;
+            Some(map.nodes[target(map, from, key)?].id().to_owned())
         };
         // Input is dispatched before show; the very first frame has no canvas context yet.
         let id = if let Some(ctx) = &self.measure_ctx { resolve(ctx) } else {
@@ -66,7 +84,7 @@ impl Canvas {
         Some(id)
     }
 
-    pub(super) fn reveal_keyboard_selection(&mut self, map: &Map<'_>, selected: &str, area: Rect, clip: Rect) {
+    pub(super) fn reveal_keyboard_selection(&mut self, map: &Map, selected: &str, area: Rect, clip: Rect) {
         if self.keyboard_reveal.take().as_deref() != Some(selected) { return; }
         if let Some(node) = map.nodes.iter().find(|n| n.id() == selected) {
             let view = View { origin: area.center() + self.pan, z: self.zoom };
@@ -84,7 +102,7 @@ impl Canvas {
 }
 
 // Resolve directional keyboard navigation across radial and one-sided layouts.
-fn target(map: &Map<'_>, from: usize, key: Key) -> Option<usize> {
+fn target(map: &Map, from: usize, key: Key) -> Option<usize> {
     let (horizontal, sign) = match key {
         Key::ArrowLeft => (true, -1.), Key::ArrowRight => (true, 1.),
         Key::ArrowUp => (false, -1.), Key::ArrowDown => (false, 1.), _ => return None,
