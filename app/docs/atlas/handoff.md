@@ -7,7 +7,7 @@
 - **P2 高级视图与体验**：全屏演说模式（Pitch Mode）、甘特图与任务汇总、交互式大纲、渐细/手绘线条、画布高亮筛选、全局深浅色模式（默认跟随系统并覆盖主页与编辑器）、悬浮式 5 标签偏好设置弹窗（常规/编辑器/日历/导出/快捷键）、18 套日常全场景模板中心（含分类筛选/收藏/实时预览）、概要节点「＋」添加子主题、统一美化下拉/右键菜单、macOS 红绿灯窗口按钮与主页侧栏同心对齐、专注模式计时/字数 HUD、多文档标签页（`⌘W`/`⌘1~9`/`⌘,`）。
 - **拖拽换序**：同级之间的空隙整段都算插入区（`Map` 命中 → 同列最近兄弟，横向 ±24pt），近失不再 `Detach`（需离所有主题 ≥28pt），拖拽靠近画布边缘自动滚动（`edge = 46.0`，二次方牵引），起拖阈值 2pt → 4pt；提示沿用既有蓝线（插入点）与青绿描边（新父级）。
 
-全部 143 项单元测试通过（`cargo test --locked`），Release 打包（`zsh package.zsh`）及 `codesign --verify --strict MindCraft.app` 验签通过。
+全部 144 项单元测试通过（`cargo test --locked`），Release 打包（`zsh package.zsh`）及 `codesign --verify --strict MindCraft.app` 验签通过。
 
 ## 演说播放器重写（最新）
 - `app/src/pitch.rs` 重写为演示级播放器：调色板与侧栏预览共用 `editor::slide_sidebar::palette`（7 套 `slide-appearance` 全支持），按 `slide-aspect-ratio` 做 letterbox（垫色 = 主题底色 ×0.9 浅 / ×0.45 深），带祖先面包屑、`Section`/`Content` 两种版式、`all-at-once` 与逐条揭示、封面（标题+副标题+议程+根备注）。

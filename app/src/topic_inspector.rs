@@ -182,7 +182,65 @@ fn field_menu(
                     st,
                 ));
             }
-            "分支形状" | "导图结构" => {
+            "分支形状" => {
+                // The button shows the shape that is actually selected, so five options stay tellable apart.
+                let (x0, x1) = (c.x - 9., c.x + 9.);
+                let (up, down) = (c.y - 6., c.y + 6.);
+                p.hline(x0..=c.x + 1., c.y, st);
+                let bend = |from: egui::Pos2, to: egui::Pos2| {
+                    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        [from, from + vec2(4., 0.), to - vec2(4., 0.), to],
+                        false,
+                        Color32::TRANSPARENT,
+                        st,
+                    ));
+                };
+                match current.rsplit('.').next().unwrap_or("") {
+                    "straight" => {
+                        p.line_segment([c, egui::pos2(x1, up)], st);
+                        p.line_segment([c, egui::pos2(x1, down)], st);
+                    }
+                    "elbow" => {
+                        let xj = c.x + 3.;
+                        p.line_segment([c, egui::pos2(xj, c.y)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(xj, down)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(x1, up)], st);
+                        p.line_segment([egui::pos2(xj, down), egui::pos2(x1, down)], st);
+                    }
+                    "roundedElbow" => {
+                        // Quarter turns, not an S: the corner leaves the spine and arrives vertical.
+                        let xj = c.x + 3.;
+                        for y in [up, down] {
+                            let dir = if y < c.y { -1.0_f32 } else { 1.0 };
+                            p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                                [
+                                    egui::pos2(xj - 3., c.y),
+                                    egui::pos2(xj, c.y),
+                                    egui::pos2(xj, y + dir * 3.),
+                                    egui::pos2(xj, y),
+                                ],
+                                false,
+                                Color32::TRANSPARENT,
+                                st,
+                            ));
+                            p.line_segment([egui::pos2(xj, y), egui::pos2(x1, y)], st);
+                        }
+                    }
+                    "bracket" => {
+                        // A brace overhangs its two stubs, which is what tells it apart from a plain elbow.
+                        let xj = c.x + 2.;
+                        p.line_segment([egui::pos2(xj, up - 2.5), egui::pos2(xj, down + 2.5)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(x1, up)], st);
+                        p.line_segment([egui::pos2(xj, down), egui::pos2(x1, down)], st);
+                    }
+                    _ => {
+                        for y in [up, down] {
+                            bend(c, egui::pos2(x1, y));
+                        }
+                    }
+                }
+            }
+            "导图结构" => {
                 p.hline(c.x - 8. ..=c.x, c.y, st);
                 for dir in [-1., 1.] {
                     p.add(egui::Shape::line(
@@ -190,9 +248,7 @@ fn field_menu(
                         st,
                     ));
                 }
-                if id == "导图结构" {
-                    p.rect_filled(Rect::from_center_size(c, vec2(9., 5.)), 1., ink);
-                }
+                p.rect_filled(Rect::from_center_size(c, vec2(9., 5.)), 1., ink);
             }
             _ => {
                 p.rect_stroke(box_, 2., st, StrokeKind::Inside);

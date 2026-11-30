@@ -12,6 +12,7 @@ All notable changes to MindCraft will be documented in this file.
 
 ### Added
 - `方括号` branch style: siblings share one upright rail next to the parent (`branch_rail`), so a group of branches reads as a single bracket instead of a zig-zag.
+- The `分支形状` button now draws the shape that is selected (four fork/elbow variants plus a brace), so the five options are tellable apart before the menu is opened.
 - `app/src/fonts.rs`: a real font catalog — curated macOS families grouped as `中文字体` (PingFang SC, Hiragino Sans GB, Heiti SC/Light, Songti SC, Kaiti SC, Yuanti SC, Hiragino Mincho), `无衬线`, `衬线`, `手写与展示`, `等宽代码`, plus everything found in `/Library/Fonts` and `~/Library/Fonts`. Families load lazily on first use (validated by a throwaway render before registration) so startup is unaffected and text symbols never lose their fallback.
 - Pitch player chrome that hides itself while presenting: progress line, `N / total` counter, key hint (`空格 下一张 · ← 上一张 · N 备注 · F 全屏 · Esc 退出`), a presenter-notes band on `N`, `F` fullscreen toggle, `Home`/`End`/`PageUp`/`PageDown`, click-to-advance, right-click to go back, and an auto-hidden cursor after 2.2 s idle.
 
