@@ -73,3 +73,8 @@
 - **M3 (`feat(m3)`)**: A3 Local multi-level folder library (`mounted_folders`, tree sidebar, breadcrumbs) + A4 Bidirectional real-time `.md` editing (`md_sync.rs`, frontmatter preservation, 1s external polling + conflict dialog).
 - **M4 (`feat(m4)`)**: B1 Topic inline rich text (`rich_text.rs`) & Markdown notes preview (`Panel::Notes`) + B3 Windows/Linux desktop parity & cross-platform CI/Release workflows (`.github/workflows/{ci,release}.yml`).
 - Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **158 passed, 0 failed**; `cargo check --release` exit 0.
+
+## 0.3.0 Release (published)
+- PR #7 (`feat/m1-perf-and-export`) merged into `main` (`9a712fb`), tagged `v0.3.0` (`https://github.com/gnawlrak/MindCraft/releases/tag/v0.3.0`), asset `MindCraft-0.3.0-macos-arm64.dmg`.
+- Version bumped to `0.3.0` (build 5) in `app/Cargo.toml`, `app/Cargo.lock`, `app/packaging/Info.plist`, `CHANGELOG.md`, `README.md`, and `app/README.md`.
+- Local `main` synced with `origin/main` (**158 passed, 0 failed**), and `/Applications/MindCraft.app` updated in-place to `0.3.0` (build 5).
