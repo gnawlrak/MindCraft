@@ -4,6 +4,14 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- `手绘风格` is now drawn in world space: branches take three inked passes whose wobble comes from a stable per-topic seed, and topic borders are resampled and nudged along their own normal — the sketch therefore looks the same at 25 % and at 400 % instead of re-rolling as you zoom, and reads as pen on paper rather than a compressed bitmap.
+- `渐细分支` is a real wedge: the curve is sampled in world space, the width follows a `(1-t)^1.4` ramp from `1.9×` to `0.14×` of the line width, and the band is filled as a triangle-strip mesh — `convex_polygon` used to triangulate the concave band into blobs.
+- `主题层叠` now affects the layout: with the switch off, floating topics that land on top of each other are pushed apart vertically (children travel with their parent) before the map is measured, and the drag preview runs the same `settle_rect` solver so it previews the landing spot. With the switch on the stored coordinates are kept, matching Xmind's `topicOverlapping`.
+
+### Fixed
+- The fading end of a hand-drawn branch no longer produces a `NaN` vertex: `sin(pi)` is a hair below zero in `f32`, so the taper is clamped before its square root.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

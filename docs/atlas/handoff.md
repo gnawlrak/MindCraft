@@ -72,9 +72,16 @@
 - **M2 (`feat(m2)`)**: C4 Freeform Mode toggle with explicit warning (refuses `.xmind`, defaults to `.mindcraft`, reversible to Tree mode) + B2 Enhanced relationship routing (`curve`/`straight`/`elbow`, patterns, dual arrows, flip/reset).
 - **M3 (`feat(m3)`)**: A3 Local multi-level folder library (`mounted_folders`, tree sidebar, breadcrumbs) + A4 Bidirectional real-time `.md` editing (`md_sync.rs`, frontmatter preservation, 1s external polling + conflict dialog).
 - **M4 (`feat(m4)`)**: B1 Topic inline rich text (`rich_text.rs`) & Markdown notes preview (`Panel::Notes`) + B3 Windows/Linux desktop parity & cross-platform CI/Release workflows (`.github/workflows/{ci,release}.yml`).
-- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **158 passed, 0 failed**; `cargo check --release` exit 0.
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **163 passed, 0 failed**; `cargo check --release` exit 0.
 
 ## 0.3.0 Release (published)
 - PR #7 (`feat/m1-perf-and-export`) merged into `main` (`9a712fb`), tagged `v0.3.0` (`https://github.com/gnawlrak/MindCraft/releases/tag/v0.3.0`), asset `MindCraft-0.3.0-macos-arm64.dmg`.
 - Version bumped to `0.3.0` (build 5) in `app/Cargo.toml`, `app/Cargo.lock`, `app/packaging/Info.plist`, `CHANGELOG.md`, `README.md`, and `app/README.md`.
-- Local `main` synced with `origin/main` (**158 passed, 0 failed**), and `/Applications/MindCraft.app` updated in-place to `0.3.0` (build 5).
+- Local `main` synced with `origin/main` (**163 passed, 0 failed**), and `/Applications/MindCraft.app` updated in-place to `0.3.0` (build 5).
+
+## Complex Figure Polish (latest)
+- `手绘风格` no longer flickers with zoom: branch strokes are sampled in world space from a per-topic FNV phase (three passes) and topic borders are resampled and wobbled by `sketch_outline`; `sin(pi)` is negative in `f32`, so the end fade is clamped before the square root (that clamp removed a `NaN` vertex).
+- `渐细分支` now paints a `egui::Mesh` wedge (`(1-t)^1.4`, `1.9w → 0.14w`) instead of a `convex_polygon`, which used to triangulate the concave band into blobs.
+- `主题层叠` is wired into layout: `settle_overlapping_topics()` pushes overlapping floating topics apart vertically (subtree included) unless `topicOverlapping == "overlap"`; the drag preview shares `settle_rect`, so preview and landing agree.
+- Evidence: `app/shots/polish/{before,after}-{hand-drawn,tapered,overlap-off,overlap-on}.png`, `app/shots/polish/VERIFICATION.md`.
+- Verified `cargo test --locked`: **163 passed, 0 failed**; `cargo clippy --all-targets` 0 errors.
