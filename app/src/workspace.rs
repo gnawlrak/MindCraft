@@ -204,6 +204,14 @@ impl Workspace {
                     ed.marker_tab = match p { "illustrations" => 1, "stickers" => 2, _ => 0 };
                 }
                 "search" => ed.left = LeftPanel::Search,
+                p if p.starts_with("pitch") => {
+                    // `pitch`, `pitch:3`, `pitch:3:2`, optionally `-notes`.
+                    let notes = p.ends_with("-notes");
+                    let mut parts = p.trim_end_matches("-notes").split(':').skip(1);
+                    let slide = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let revealed = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    ed.pitch.open_at(slide, revealed, notes);
+                }
                 "task" => ed.open_task(),
                 _ => (),
             }

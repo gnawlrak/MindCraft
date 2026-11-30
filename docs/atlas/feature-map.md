@@ -7,7 +7,8 @@
 | Editor 44pt Toolbar, 28pt Status Bar & Sidebars | `interface.rs`, `editor.rs` | `interface::chrome_tests::*` |
 | Mind Map Canvas & Layouts | `canvas.rs`, `layouts.rs`, `navigation.rs`, `zones.rs` | `canvas::tests::*`, `layouts::tests::*`, `editor::zones::tests::*` |
 | Format Inspector (2-tab `样式`/`画布`) | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs` | `editor::format_sidebar::tests::*` |
-| Slide Sidebar & Pitch Mode | `slide_sidebar.rs`, `pitch.rs` | `editor::slide_sidebar::tests::*`, `pitch::tests::*` |
+| Slide Sidebar & Preview | `slide_sidebar.rs` | `editor::slide_sidebar::tests::*` |
+| Fullscreen Pitch Player (themed deck, aspect letterbox, breadcrumbs, notes, auto-hiding chrome) | `pitch.rs`, `slide_sidebar.rs` | `pitch::tests::*` |
 | Outliner | `outliner.rs`, `editor.rs` | `editor::tests::outliner_indent_outdent_and_move_sibling_undo_cleanly` |
 | Sibling Reordering (右键 `上移`/`下移`, `⌥↑`/`⌥↓`) | `canvas.rs`, `navigation.rs`, `editor.rs` | `canvas::tests::reorder_target_steps_one_slot_inside_the_painted_lane`, `editor::tests::option_arrows_step_the_topic_inside_its_painted_lane` |
 | Drag Reordering (gap band, near-miss guard, edge auto-scroll) | `canvas.rs` | `canvas::tests::dropping_between_siblings_reorders_and_a_near_miss_does_not_detach` |

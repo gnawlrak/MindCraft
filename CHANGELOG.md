@@ -4,6 +4,17 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Fullscreen Pitch Mode rebuilt as a presentation player: it now shares the sidebar preview's theme palette (all 7 `slide-appearance` themes), honours `slide-aspect-ratio` with a darkened letterbox mat, shows the ancestor breadcrumb, treats list delivery (`one-by-one-drill-in` / `all-at-once`) and `topic-slide-visibility` per topic, and folds the sheet title, root agenda and root note into the cover.
+- Slide typography is now relative to the slide box (`stage.height()/720`, clamped `0.55..2.4`) and shrinks bullet type (30/26/22/18 → 12) until the list fits, so text scales with the window in both `Auto` and fixed aspect ratios.
+
+### Added
+- Pitch player chrome that hides itself while presenting: progress line, `N / total` counter, key hint (`空格 下一张 · ← 上一张 · N 备注 · F 全屏 · Esc 退出`), a presenter-notes band on `N`, `F` fullscreen toggle, `Home`/`End`/`PageUp`/`PageDown`, click-to-advance, right-click to go back, and an auto-hidden cursor after 2.2 s idle.
+
+### Fixed
+- The cover no longer eats the first `Space`: advancing from the cover now moves to the next slide instead of silently incrementing a counter.
+- Deck building no longer drops every topic past the 11th (`if idx > 9 { break }`), and no longer walks past 12 painted bullets without telling the presenter (`还有 N 项未显示`).
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

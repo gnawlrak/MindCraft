@@ -46,7 +46,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 
 - **Think & Structure**: 14 professional layouts — Mind Map, Logic (Right/Left), Org Chart (Down/Up), Tree (Left/Right), Fishbone (Left/Right/Double), Timeline (Horizontal/Vertical), Matrix, and Tree Table — with per-branch mixed `structureClass` overrides and 18 built-in daily templates across 5 scenarios.
 - **Style & Illustrate**: In-place multi-line text editing, system fonts, tapered branches, hand-drawn lines, custom color palettes, Style Painter, Callouts, local images, hyperlinks & internal `xmind:#id` jumps, file attachments, LaTeX math, Boundaries, Summaries, Relationships, Zones, and custom SVG markers/stickers.
-- **Present & Plan**: Interactive Outliner (`Tab`/`Shift+Tab`/`Option+Arrows`), Gantt chart with real calendar date headers (`MM/DD`) and automatic parent task roll-ups, dedicated Pitch Slide sidebar + Fullscreen Pitch Mode, and Focus Mode with live timer & word counter.
+- **Present & Plan**: Interactive Outliner (`Tab`/`Shift+Tab`/`Option+Arrows`), Gantt chart with real calendar date headers (`MM/DD`) and automatic parent task roll-ups, dedicated Pitch Slide sidebar + Fullscreen Pitch Mode (theme- and aspect-matched to the preview, breadcrumbed section slides, one-by-one or all-at-once bullets, presenter notes, auto-hiding chrome and cursor), and Focus Mode with live timer & word counter.
 - **Exchange Files**: Open modern `.xmind` (`content.json`) and legacy `content.xml` archives, Markdown, OPML, and FreeMind `.mm`. Save with ZIP Deflate compression and auto-generated `Thumbnails/thumbnail.png`, or export offline to **PNG** (1x/2x/3x, optional transparent background), **SVG**, **PDF**, **Markdown**, **OPML**, **Word (`.docx`)**, **Excel (`.xlsx`)**, and **PowerPoint (`.pptx`)**.
 - **Native macOS Experience**: Docked `44pt` unified toolbar (with exposed Undo/Redo & traffic-light centering), multi-tab workspace (`⌘T`, `⌘W`, `⌘1~9`), macOS left-rail Preferences modal (`⌘,`), full-height Home workspace, Finder double-click `.xmind` association (`kAEOpenDocuments`), system symbol font fallback (`⇧`/`⌥`/`⌘`), adaptive Light/Dark sync, and periodic auto-save with crash recovery.
 
@@ -114,7 +114,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# Run all 128 unit tests offline
+# Run all 135 unit tests offline
 cargo test --locked
 
 # Run optimized Release build
