@@ -7,7 +7,7 @@
 - `interface.rs`: Editor chrome (`ChromePalette`, `Editor::command_bar` 44pt unified top toolbar, `Editor::footer` 28pt bottom status bar, `Editor::inspector` docked left/right sidebars, and `Editor::update_workspace`).
 - `editor.rs`: Core `Editor` state, undo/redo snapshots, keyboard shortcuts, and `Action` application (`apply`).
 - `canvas.rs` / `layouts.rs` / `navigation.rs` / `structures.rs` / `zones.rs`: Mind map layout engine, hit-testing, inline editing, summary/boundary/zone rendering, and keyboard spatial navigation.
-- `format_sidebar.rs` / `topic_inspector.rs` / `map_inspector.rs`: 2-tab Format Inspector (`样式` / `画布`) at `276pt` width.
+- `format_sidebar.rs` / `topic_inspector.rs` / `map_inspector.rs` / `fonts.rs`: 2-tab Format Inspector (`样式` / `画布`) at `276pt` width, plus `fonts.rs` curated/user font catalog & lazy `FontFamily::Name` loader.
 - `slide_sidebar.rs` / `pitch.rs`: Dedicated `Panel::Slide` sidebar and fullscreen Pitch presentation mode.
 - `search_sidebar.rs` / `task_sidebar.rs` / `marker_sidebar.rs`: Left `280pt` Search/Replace and Task scheduling sidebars, plus right Markers/Stickers/Illustrations sidebar.
 - `outliner.rs` / `gantt.rs`: Outliner view and real-date Gantt chart view.

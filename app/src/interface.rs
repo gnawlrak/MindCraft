@@ -1017,6 +1017,7 @@ impl Editor {
         );
         if self.pitch.active {
             crate::pitch::show(ctx, &self.doc.sheets[self.index], &mut self.pitch);
+            self.finish_frame(ctx);
             return;
         }
         if !self.focus {

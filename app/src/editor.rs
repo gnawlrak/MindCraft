@@ -723,9 +723,9 @@ mod search_sidebar;
 #[path = "marker_sidebar.rs"]
 pub(crate) mod marker_sidebar;
 #[path = "format_sidebar.rs"]
-mod format_sidebar;
+pub(crate) mod format_sidebar;
 #[path = "slide_sidebar.rs"]
-mod slide_sidebar;
+pub(crate) mod slide_sidebar;
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum Panel {

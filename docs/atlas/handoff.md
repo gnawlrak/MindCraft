@@ -19,7 +19,7 @@
 ## Post-release Drift Fixes
 - Crate renamed `branchbook` → `mindcraft`; user data moved from `Branchbook/` to `MindCraft/` with a one-time, non-destructive migration in `app/src/paths.rs` (renames the folder, falls back to copying `library.json`, `recovery/`, `markers/`; never clobbers existing data). The `.xmind` key `branchbookPalette` stays for document compatibility.
 - `CHANGELOG.md` gained `[Unreleased]` and `[0.2.0]` entries.
-- Test counts synced to 127 (`docs/atlas/dev-rules.md`, both handoffs, both READMEs).
+- Test counts synced (`docs/atlas/dev-rules.md`, both handoffs, both READMEs) — now **135** after the pitch-player rewrite.
 - Added sibling reordering to the canvas context menu and made `⌥↑` / `⌥↓` a lane-bounded step (`Map::reorder_target`, `Canvas::reorder_step`).
 - Removed the stale `app/target/MindCraft-0.1.0-macos-arm64.dmg` and rewrote `capture/README.md`, which wrongly claimed `/Applications/Xmind.app` was an unanalysable folder.
 
@@ -33,3 +33,24 @@
 - PR #4 (`feat/reorder-siblings`) merged as `3a0f541`; tag `v0.2.1`; release "MindCraft 0.2.1 — 拖拽换序可用" is latest, asset `MindCraft-0.2.1-macos-arm64.dmg` 7,488,630 B, sha256 `21c12af618350392f842a7c3a24e1cc156757544e11bc927c78cb1c793548612` (matches the locally built DMG byte for byte; the DMG is not produced by `app/package.zsh` but by `hdiutil create -srcfolder` over a staging folder holding the `.app` plus an `/Applications` symlink).
 - Version bumped in `app/Cargo.toml`, `app/Cargo.lock`, `app/packaging/Info.plist` (build 3) and both READMEs; `CHANGELOG.md` moved `[Unreleased]` to `[0.2.1] - 2026-11-29` and left a fresh empty `[Unreleased]`.
 - Local `main` was a divergent 0.1.0 fragment (`fe8a0fe`, kept as branch `archive/v0.1.0-local`) and now tracks `origin/main`.
+
+## Presentation Player (latest)
+- `pitch.rs` is now a real presentation player rather than a simplified overlay: it shares `editor::slide_sidebar::{palette, slide_theme, slide_aspect, slide_delivery}` (so it can never disagree with the sidebar preview), letterboxes `16:9` / `4:3` / `9:16` / `3:4` over a `dim(bg)` mat, prints the ancestor breadcrumb, distinguishes `SlideKind::Cover | Section | Content`, honours `all-at-once` vs one-by-one delivery, and builds the cover from the sheet title + root agenda + root note.
+- Typography scales with the slide box (`s = (stage.height()/720).clamp(0.55, 2.4)`), and bullet type steps down from 30/26/22/18 until the list fits (floor `12s`); `cap = 12.min(shown)` keeps huge lists readable and reports `还有 N 项未显示`.
+- Interaction: first frame arms only, then `Space`/`→`/`↓`/`PageDown`/`Enter` advance, `←`/`↑`/`PageUp`/`Backspace` retreat, `Home`/`End` jump, `N` notes, `F` fullscreen, `H`/`?` hint, `Esc` exit; click advances, right click retreats. Idle > 2.2 s fades the chrome and hides the cursor; the footer carries a progress line, `N / total`, and the key hint.
+
+- Two old defects are gone: the cover swallowed the first `Space` (`reveals(cover) == 0`), and `if idx > 9 { break }` silently dropped the 11th+ topic.
+- `--panel pitch` / `pitch:<slide>` / `pitch:<slide>:<revealed>` / `-notes` drive screenshots; `interface.rs`'s pitch branch now falls through to `finish_frame`, otherwise the capture never saved.
+- Evidence: `app/shots/pitch/*.png` (9 frames, reviewed); untouched editor/home frames are pixel-identical to `app/shots/post-merge/*` (`changed=0/3,587,200`).
+
+## Expanded Font Support (latest)
+- Added `app/src/fonts.rs`: discovers 30+ curated macOS/system fonts across `中文字体` (PingFang SC, Hiragino Sans GB, Heiti SC, Heiti Light, Songti SC, Kaiti SC, Yuanti SC, Hiragino Mincho), `无衬线`, `衬线`, `手写与展示`, `等宽代码`, plus user-installed fonts from `/Library/Fonts` & `~/Library/Fonts`.
+- Lazy-loads selected font families on demand (`fonts::ensure_family`), deferring `FontFamily::Name` usage until `ctx.set_fonts` takes effect on the next frame (avoiding mid-frame egui panics), validates font bytes via `catch_unwind` before registration, and preserves `"cjk"`, `"symbols"` (`⇧`/`⌥`/`⌘`), and `"lucide"` icon fallbacks.
+- Wired per-topic `fo:font-family`, global `fo:font-family`, and `cjk-font-family` rendering in `canvas.rs`, and upgraded the font pickers in `topic_inspector.rs` & `map_inspector.rs` (`fonts::apply_global_system_font` / `reset_global_system_font`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **144 passed, 0 failed** (including `switching_font_mid_frame_never_panics_and_renders_on_next_frame` and `all_curated_catalog_fonts_load_and_render_without_panic`).
+
+## Branch Styles (latest)
+- The `分支` inspector went from 3 line shapes / 3 arrow ends / 4 patterns to **5 / 7 / 6**: added `圆角折角`, `方括号` (shared sibling rail via `branch_rail`), arrow ends `方块` / `菱形` / `竖杠` / `空心圆`, and patterns `长虚线` / `点划线` (new `dashed_polyline` cycle walker; `dashDot` uses two dash lengths per cycle).
+- `export.rs` learned the same tables (`12,6` long dash, `10,4,2,4` dash-dot, `bracket` polyline), so SVG export matches the canvas.
+- Suite is **144 passed**; the new guard test walks the inspector tables and fails when an option has no painter branch, which is the failure mode behind "点了没反应".
+- Evidence: `app/shots/branches/{01-branch-styles,03-endpoint-matrix,04-endpoint-zoom,05-bracket}.png` (reviewed).

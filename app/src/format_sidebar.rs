@@ -16,12 +16,21 @@ const SHAPES: &[(&str, &str)] = &[
     ("云朵", "org.xmind.topicShape.cloud"),
     ("堆叠", "org.xmind.topicShape.stack"),
 ];
-const BRANCHES: &[(&str, &str)] = &[
+pub(crate) const BRANCHES: &[(&str, &str)] = &[
     ("曲线", "org.xmind.branchConnection.curve"),
     ("直线", "org.xmind.branchConnection.straight"),
     ("折角", "org.xmind.branchConnection.elbow"),
+    ("圆角折角", "org.xmind.branchConnection.roundedElbow"),
+    ("方括号", "org.xmind.branchConnection.bracket"),
 ];
-const PATTERNS: &[(&str, &str)] = &[("实线", "solid"), ("虚线", "dash"), ("点线", "dot"), ("无", "none")];
+pub(crate) const PATTERNS: &[(&str, &str)] = &[
+    ("实线", "solid"),
+    ("虚线", "dash"),
+    ("长虚线", "longDash"),
+    ("点线", "dot"),
+    ("点划线", "dashDot"),
+    ("无", "none"),
+];
 
 fn color(n: u32) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -375,6 +384,47 @@ mod tests {
                 });
             });
             assert!(out.shapes.len() >= 2, "expected vector icon shapes for {class}");
+        }
+    }
+    #[test]
+    fn the_branch_shape_button_paints_a_glyph_for_each_shape() {
+        let ctx = egui::Context::default();
+        let mut glyphs: Vec<(&str, Vec<String>)> = Vec::new();
+        for (_, code) in BRANCHES {
+            let out = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = field_menu(ui, "分支形状", 72., "", code, BRANCHES);
+                });
+            });
+            let mut glyph = Vec::new();
+            for shape in &out.shapes {
+                match &shape.shape {
+                    egui::Shape::LineSegment { points, .. } => glyph.push(format!(
+                        "L{:?}",
+                        points.map(|p| (p.x.round() as i32, p.y.round() as i32))
+                    )),
+                    egui::Shape::Path(p) => glyph.push(format!(
+                        "P{:?}",
+                        p.points
+                            .iter()
+                            .map(|q| (q.x.round() as i32, q.y.round() as i32))
+                            .collect::<Vec<_>>()
+                    )),
+                    egui::Shape::CubicBezier(b) => glyph.push(format!(
+                        "C{:?}",
+                        b.points.map(|p| (p.x.round() as i32, p.y.round() as i32))
+                    )),
+                    _ => {}
+                }
+            }
+            assert!(!glyph.is_empty(), "no glyph painted for {code}");
+            glyphs.push((code, glyph));
+        }
+        // Compare the painted glyph alone, so copying one shape's arm fails here.
+        for (i, (code_a, glyph_a)) in glyphs.iter().enumerate() {
+            for (code_b, glyph_b) in glyphs.iter().skip(i + 1) {
+                assert_ne!(glyph_a, glyph_b, "{code_a} and {code_b} paint the same glyph");
+            }
         }
     }
 }

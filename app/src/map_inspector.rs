@@ -383,27 +383,27 @@ impl Editor {
             self.map_property(MapTarget::Sheet, "svg:fill", &s);
         }
         rule(ui);
-        for (label, key, opts) in [
-            (
-                "全局字体",
-                "fo:font-family",
-                &[("默认", ""), ("无衬线", "sans-serif"), ("等宽", "monospace")][..],
-            ),
-            (
-                "分支线粗细",
-                "line-width",
-                &[
-                    ("默认", ""),
-                    ("细 · 1 pt", "1pt"),
-                    ("标准 · 2 pt", "2pt"),
-                    ("粗 · 4 pt", "4pt"),
-                    ("特粗 · 8 pt", "8pt"),
-                ][..],
-            ),
-        ] {
-            if let Some(s) = map_select(ui, label, self.map_prop(MapTarget::Global, key), opts) {
-                self.map_update_property(MapTarget::Global, key, &s);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.;
+            map_caption(ui, "全局字体");
+            let cur_global = self.map_prop(MapTarget::Global, "fo:font-family");
+            if let Some(s) = font_menu(ui, "全局字体", ui.available_width(), cur_global, "") {
+                self.map_update_property(MapTarget::Global, "fo:font-family", &s);
             }
+        });
+        if let Some(s) = map_select(
+            ui,
+            "分支线粗细",
+            self.map_prop(MapTarget::Global, "line-width"),
+            &[
+                ("默认", ""),
+                ("细 · 1 pt", "1pt"),
+                ("标准 · 2 pt", "2pt"),
+                ("粗 · 4 pt", "4pt"),
+                ("特粗 · 8 pt", "8pt"),
+            ],
+        ) {
+            self.map_update_property(MapTarget::Global, "line-width", &s);
         }
         if map_switch(ui, "彩虹分支", rainbow) {
             if rainbow {
@@ -495,34 +495,40 @@ impl Editor {
         }
         self.map_attr_switch(ui, "手绘风格", "mindcraftHandDrawn", json!(true), Value::Null);
         rule(ui);
+        let mut cjk_opts: Vec<(&str, &str)> = vec![("默认", "")];
+        let cjk_list = crate::fonts::cjk_entries();
+        for e in &cjk_list {
+            cjk_opts.push((e.label.as_str(), e.family.as_str()));
+        }
         if let Some(s) = map_select(
             ui,
             "中日韩字体",
             self.map_prop(MapTarget::Sheet, "cjk-font-family"),
-            &[("默认", ""), ("宋体", "Songti SC")],
+            &cjk_opts,
         ) {
             self.map_update_property(MapTarget::Sheet, "cjk-font-family", &s);
         }
-        let sys_fonts = system_fonts();
+        let sys_fonts = crate::fonts::catalog();
         if !sys_fonts.is_empty() {
             let cur_sys = self.sheet()["mindcraftSystemFont"].as_str().unwrap_or("").to_owned();
-            let preview = if cur_sys.is_empty() { "系统默认" } else { cur_sys.as_str() };
+            let preview = if cur_sys.is_empty() { "系统默认".to_owned() } else { crate::fonts::display_label(&cur_sys) };
             ui.horizontal(|ui| {
                 ui.label("系统字体");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::ComboBox::from_id_salt("system-font-picker")
                         .width(126.)
+                        .height(300.)
                         .selected_text(preview)
                         .show_ui(ui, |ui| {
                             if ui.selectable_label(cur_sys.is_empty(), "系统默认").clicked() {
                                 self.map_set_attr("mindcraftSystemFont", Value::Null);
-                                crate::interface::style(ui.ctx());
+                                crate::fonts::reset_global_system_font(ui.ctx());
                             }
-                            for (name, path) in sys_fonts {
-                                if ui.selectable_label(cur_sys == *name, name.as_str()).clicked() {
-                                    if apply_system_font(ui.ctx(), name, path) {
-                                        self.map_set_attr("mindcraftSystemFont", json!(name));
-                                    }
+                            for entry in sys_fonts {
+                                let active = cur_sys == entry.family || cur_sys == entry.label;
+                                let clicked = ui.selectable_label(active, &entry.label).clicked();
+                                if clicked && crate::fonts::apply_global_system_font(ui.ctx(), &entry.label, &entry.path) {
+                                    self.map_set_attr("mindcraftSystemFont", json!(entry.family));
                                 }
                             }
                         });
@@ -644,55 +650,7 @@ impl Editor {
     }
 }
 
-fn system_fonts() -> &'static [(String, std::path::PathBuf)] {
-    static FONTS: std::sync::OnceLock<Vec<(String, std::path::PathBuf)>> = std::sync::OnceLock::new();
-    FONTS.get_or_init(|| {
-        let mut out = Vec::new();
-        let mut dirs = vec![
-            std::path::PathBuf::from("/System/Library/Fonts"),
-            std::path::PathBuf::from("/Library/Fonts"),
-            std::path::PathBuf::from("/usr/share/fonts"),
-            std::path::PathBuf::from("C:/Windows/Fonts"),
-        ];
-        if let Some(h) = std::env::var_os("HOME") {
-            dirs.push(std::path::PathBuf::from(h).join("Library/Fonts"));
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for dir in dirs {
-            let Ok(entries) = std::fs::read_dir(dir) else { continue; };
-            for entry in entries.flatten() {
-                let p = entry.path();
-                let Some(ext) = p.extension().and_then(|s| s.to_str()) else { continue; };
-                if !matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf") { continue; }
-                let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue; };
-                if seen.insert(stem.to_owned()) {
-                    out.push((stem.to_owned(), p));
-                }
-                if out.len() >= 48 { return out; }
-            }
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
-    })
-}
-
-fn apply_system_font(ctx: &egui::Context, name: &str, path: &std::path::Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else { return false; };
-    crate::interface::style(ctx);
-    ctx.fonts(|_| {});
-    let mut defs = egui::FontDefinitions::default();
-    defs.font_data.insert(
-        "icons".into(),
-        std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../lucide.ttf"))),
-    );
-    defs.families.insert(egui::FontFamily::Name("lucide".into()), vec!["icons".into()]);
-    defs.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-    if let Some(fam) = defs.families.get_mut(&egui::FontFamily::Proportional) {
-        fam.insert(0, name.to_owned());
-    }
-    ctx.set_fonts(defs);
-    true
-}
+// Font discovery and global font application moved to crate::fonts.
 
 #[cfg(test)]
 mod map_inspector_tests {

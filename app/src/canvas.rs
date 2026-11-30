@@ -252,9 +252,9 @@ struct Summary<'a> { index: usize, range: RangeInclusive<usize>, data: &'a Value
 struct Node<'a> {
     data: &'a Value, parent: Option<usize>, kids: Vec<usize>, end: usize,
     side: f32, depth: usize, accent: Color, fill: Color, rect: Rect, span: f32,
-    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_serif: bool,
+    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_font: &'a str,
     image: Option<TopicImage<'a>>,
-    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, mono: bool,
+    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, font_family: &'a str,
     align: egui::Align, transform:&'a str, endpoint:&'a str, shape: &'a str, line_class: &'a str, line_pattern: &'a str,
     border_pattern: &'a str, compact: bool, classic: bool, line: Stroke, border: Stroke,
     summary: bool, summaries: Vec<Summary<'a>>,
@@ -274,8 +274,15 @@ impl Node<'_> {
     fn anchor_y(&self) -> f32 { if self.shape=="underline" {self.rect.bottom()} else {self.rect.center().y} }
 
     fn galley(&self, p: &Painter, z: f32) -> Arc<egui::Galley> {
+        let primary_family = crate::fonts::ensure_family(p.ctx(), self.font_family)
+            .unwrap_or(egui::FontFamily::Proportional);
+        let cjk_override = if !self.cjk_font.is_empty() {
+            crate::fonts::ensure_family(p.ctx(), self.cjk_font)
+        } else {
+            None
+        };
         let format = egui::TextFormat {
-            font_id: if self.mono {FontId::monospace(self.font*z)} else {FontId::proportional(self.font*z)}, color: self.fg, italics: self.italic,
+            font_id: FontId::new(self.font*z, primary_family), color: self.fg, italics: self.italic,
             underline: if self.underline {Stroke::new(z,self.fg)} else {Stroke::NONE},
             strikethrough: if self.strike {Stroke::new(z,self.fg)} else {Stroke::NONE},
             ..Default::default()
@@ -284,9 +291,9 @@ impl Node<'_> {
         job.halign = self.align;
         job.wrap.max_width = self.wrap*z;
         let title:std::borrow::Cow<'_,str>=match self.transform {"uppercase"=>self.title().to_uppercase().into(),"lowercase"=>self.title().to_lowercase().into(),_=>self.title().into()};
-        if self.cjk_serif {
+        if let Some(cjk_fam) = cjk_override {
             let mut start=0; let mut prev=false;
-            let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=egui::FontFamily::Name("Songti SC".into());}job.append(s,0.,f);};
+            let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=cjk_fam.clone();}job.append(s,0.,f);};
             for (i,c) in title.char_indices() {let next=matches!(c as u32,0x3000..=0x30ff|0x3400..=0x9fff|0xac00..=0xd7af|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x3134f);if i>0 && next!=prev {append(&mut job,&title[start..i],prev);start=i;}prev=next;}
             append(&mut job,&title[start..],prev);
         } else {job.append(&title,0.,format);}
@@ -294,22 +301,7 @@ impl Node<'_> {
     }
 }
 
-fn map_songti(ctx:&egui::Context) -> bool {
-    let family=egui::FontFamily::Name("Songti SC".into());
-    if ctx.fonts(|f|f.families().contains(&family)) {return true;}
-    let id=egui::Id::new("map-songti-load");
-    if !ctx.data(|d|d.get_temp::<bool>(id).unwrap_or(false)) {
-        ctx.data_mut(|d|d.insert_temp(id,true));
-        if let Ok(data)=std::fs::read("/System/Library/Fonts/Supplemental/Songti.ttc") {
-            use egui::epaint::text::{FontInsert,FontPriority,InsertFontFamily};
-            ctx.add_font(FontInsert::new("map-songti",egui::FontData::from_owned(data),vec![InsertFontFamily{family,priority:FontPriority::Highest}]));
-            ctx.request_repaint();
-        }
-    }
-    false
-}
-
-struct Map<'a> { nodes: Vec<Node<'a>>, layout: usize, colors: Vec<Color>, floats: Vec<&'a Value>, theme: &'a Value, sheet:&'a Value, cjk_serif:bool, compact: bool, classic: bool, dark_paper: bool }
+struct Map<'a> { nodes: Vec<Node<'a>>, layout: usize, colors: Vec<Color>, floats: Vec<&'a Value>, theme: &'a Value, sheet:&'a Value, cjk_font:&'a str, compact: bool, classic: bool, dark_paper: bool }
 impl<'a> Map<'a> {
     fn build(p: &Painter, sheet: &'a Value, layout: usize, palette: usize) -> Self {
         Self::build_with_theme(p, sheet, layout, palette, false)
@@ -323,8 +315,8 @@ impl<'a> Map<'a> {
         if colors.is_empty() {colors.extend(PALETTES[palette % PALETTES.len()].map(rgb));}
         let classic = palette==0 && sheet["branchbookPalette"].is_null() && !has_colors
             && !["centralTopic","mainTopic","subTopic","floatingTopic"].iter().any(|role| theme[*role]["properties"].is_object());
-        let cjk_serif=map_style.text("cjk-font-family")=="Songti SC" && map_songti(p.ctx());
-        let mut m = Self {nodes: vec![], layout, colors, floats: vec![], theme,sheet,cjk_serif,compact: sheet["compactLayoutModeLevel"]=="Second",classic,dark_paper};
+        let cjk_font = map_style.text("cjk-font-family");
+        let mut m = Self {nodes: vec![], layout, colors, floats: vec![], theme,sheet,cjk_font,compact: sheet["compactLayoutModeLevel"]=="Second",classic,dark_paper};
         let root = &sheet["rootTopic"];
         if !root.is_object() {return m;}
         m.collect(p, root, None, 0, 1., INK, "centralTopic");
@@ -415,9 +407,9 @@ impl<'a> Map<'a> {
         });
         let i = self.nodes.len();
         let mut n = Node { data:v, parent, kids:vec![], end:i+1, side, depth, accent, fill, rect:Rect::NOTHING, span:0., font, wrap, pad, labels,
-            shape, cjk_serif:self.cjk_serif,transform:style.text("fo:text-transform"),endpoint:branch_style.text("arrow-end-class"),compact: self.compact, classic,
+            shape, cjk_font:self.cjk_font,transform:style.text("fo:text-transform"),endpoint:branch_style.text("arrow-end-class"),compact: self.compact, classic,
             line_class:branch_style.text("line-class").rsplit('.').next().unwrap_or(""), line_pattern:branch_style.text("line-pattern"), border_pattern:style.text("border-line-pattern"),
-            mono:matches!(style.text("fo:font-family"),"monospace"|"Menlo"|"Courier New"),
+            font_family:style.text("fo:font-family"),
             align:match style.text("fo:text-align"){"left"|"start"=>egui::Align::Min,"right"|"end"=>egui::Align::Max,_=>egui::Align::Center},
             strike: style.text("fo:text-decoration").split_whitespace().any(|d|d=="line-through"),
             note: v["notes"].as_object().is_some_and(|o| !o.is_empty()), image: TopicImage::from_topic(v), fg, bold,
@@ -1562,14 +1554,33 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
             match n.line_class {
                 "straight" => patterned_line(p,vec![a,b],stroke,n.line_pattern,v.z),
                 "elbow" => {let x=(a.x+b.x)*0.5; patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
+                "bracket" => {let x=branch_rail(a.x,b.x,side,v.z); patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
                 "roundedElbow" => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
                 "" if n.classic && parent.depth>0 => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
-                _ if matches!(n.line_pattern,"dash"|"dot") => patterned_line(p,curve.flatten(Some(0.5)),stroke,n.line_pattern,v.z),
+                _ if !matches!(n.line_pattern,"solid"|"") => patterned_line(p,curve.flatten(Some(0.5)),stroke,n.line_pattern,v.z),
                 _ => {p.add(curve);},
             }
         }
-        if n.endpoint.ends_with(".triangle") {let back=b-vec2(8.*v.z*side,0.);p.add(egui::Shape::convex_polygon(vec![b,back+vec2(0.,4.*v.z),back-vec2(0.,4.*v.z)],stroke.color,Stroke::NONE));}
-        if n.endpoint.ends_with(".dot") {p.circle_filled(b-vec2(3.*v.z*side,0.),3.*v.z,stroke.color);}
+        draw_endpoint(p,b,side,n.endpoint,stroke,v.z);
+    }
+}
+
+// The bracket keeps its upright right next to the parent, so siblings line up into one rail.
+fn branch_rail(a_x:f32,b_x:f32,side:f32,z:f32) -> f32 {
+    let span=(b_x-a_x).abs();
+    a_x+side*(16.*z).min(span*0.5)
+}
+
+fn draw_endpoint(p:&Painter,b:Pos2,side:f32,endpoint:&str,stroke:Stroke,z:f32) {
+    let s = if side < 0. { -1.0_f32 } else { 1.0 };
+    match endpoint.rsplit('.').next().unwrap_or("") {
+        "triangle" => {let back=b-vec2(8.*z*s,0.);p.add(egui::Shape::convex_polygon(vec![b,back+vec2(0.,4.*z),back-vec2(0.,4.*z)],stroke.color,Stroke::NONE));}
+        "dot" => {p.circle_filled(b-vec2(3.*z*s,0.),3.*z,stroke.color);}
+        "square" => {let q=3.6*z;p.rect_filled(Rect::from_center_size(b-vec2(q*s,0.),vec2(2.*q,2.*q)),0.5*z,stroke.color);}
+        "diamond" => {let q=4.2*z;let c=b-vec2(q*s,0.);p.add(egui::Shape::convex_polygon(vec![c+vec2(q,0.),c+vec2(0.,q),c-vec2(q,0.),c-vec2(0.,q)],stroke.color,Stroke::NONE));}
+        "bar" => {let half=4.5*z;p.line_segment([b-vec2(0.,half),b+vec2(0.,half)],Stroke::new(stroke.width.max(1.5),stroke.color));}
+        "circle" => {p.circle_stroke(b-vec2(3.4*z*s,0.),3.2*z,Stroke::new(stroke.width.max(1.4),stroke.color));}
+        _ => {}
     }
 }
 
@@ -1588,10 +1599,61 @@ fn rounded_elbow(p:&Painter,a:Pos2,b:Pos2,stroke:Stroke,pattern:&str,z:f32) {
 
 fn patterned_line(p:&Painter,points:Vec<Pos2>,stroke:Stroke,pattern:&str,z:f32) {
     if stroke.is_empty() || pattern=="none" {return;}
-    if matches!(pattern,"dot"|"dash") {
-        let unit=z.max(stroke.width);
-        p.extend(egui::Shape::dashed_line(&points,stroke,unit*if pattern=="dot" {1.} else {3.5},unit*2.));
-    } else {p.add(egui::Shape::line(points,stroke));}
+    let cycle:&[(f32,f32)]=match pattern {
+        "dash" => &[(3.5,2.)],
+        "longDash" => &[(9.,3.)],
+        "dot" => &[(1.,2.)],
+        "dashDot" => &[(7.,2.5),(1.,2.5)],
+        _ => {p.add(egui::Shape::line(points,stroke));return;}
+    };
+    let unit=(z.max(stroke.width)).max(0.5);
+    p.extend(dashed_polyline(&points,stroke,cycle,unit));
+}
+
+// Each entry of `cycle` is one (dash, gap) pair in `unit` lengths, so patterns with more
+// than one dash length (dot-dash) stay a single walker.
+fn dashed_polyline(points:&[Pos2],stroke:Stroke,cycle:&[(f32,f32)],unit:f32) -> Vec<egui::Shape> {
+    let mut out=Vec::new();
+    let mut idx=0usize;
+    let mut on=true;
+    let mut want=(cycle[0].0*unit).max(0.5);
+    let mut run:Vec<Pos2>=Vec::new();
+    for pair in points.windows(2) {
+        let (a,b)=(pair[0],pair[1]);
+        let delta=b-a;
+        let len=delta.length();
+        if len<=f32::EPSILON {continue;}
+        let dir=delta/len;
+        let mut t=0.0_f32;
+        while t<len-1e-4 {
+            let step=want.min(len-t);
+            let start=a+dir*t;
+            let end=a+dir*(t+step);
+            if on {
+                if run.is_empty() {run.push(start);}
+                run.push(end);
+            }
+            t+=step;
+            want-=step;
+            if want<=1e-4 {
+                if on {
+                    if run.len()>=2 {out.push(egui::Shape::line(std::mem::take(&mut run),stroke));}
+                    run.clear();
+                    on=false;
+                    want=(cycle[idx].1*unit).max(0.5);
+                } else {
+                    idx=(idx+1)%cycle.len();
+                    on=true;
+                    want=(cycle[idx].0*unit).max(0.5);
+                    run.clear();
+                    run.push(end);
+                }
+            }
+        }
+        if on && run.last()!=Some(&b) {run.push(b);}
+    }
+    if run.len()>=2 {out.push(egui::Shape::line(run,stroke));}
+    out
 }
 
 fn topic_body(p:&Painter,n:&Node<'_>,r:Rect,radius:f32,z:f32) {
@@ -2549,5 +2611,126 @@ mod tests {
             egui::Event::PointerButton { pos: btn, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
         ]);
         assert_eq!(actions, vec![Action::Child("st".into())]);
+    }
+
+    #[test]
+    fn topic_font_family_reaches_the_node_and_falls_back_to_the_default() {
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let sheet = json!({
+            "id": "fonts",
+            "rootTopic": {
+                "id": "root",
+                "title": "Root",
+                "children": { "attached": [
+                    { "id": "a", "title": "Alpha", "style": { "properties": { "fo:font-family": "Menlo" } } },
+                    { "id": "b", "title": "Bravo" },
+                    { "id": "c", "title": "Charlie", "style": { "properties": { "cjk-font-family": "Songti SC", "fo:font-family": "NeverMind" } } }
+                ] }
+            }
+        });
+        let mut seen = vec![];
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    let map = Map::build(&p, &sheet, 0, 0);
+                    seen = map.nodes.iter().map(|n| (n.title().to_owned(), n.font_family.to_owned())).collect();
+                });
+            });
+        }
+        let family = |t: &str| seen.iter().find(|(title, _)| title == t).map(|(_, f)| f.clone()).unwrap_or_default();
+        assert_eq!(family("Alpha"), "Menlo");
+        assert_eq!(family("Bravo"), "");
+        assert_eq!(family("Charlie"), "NeverMind");
+    }
+
+    fn painted_shapes(f: impl FnOnce(&egui::Painter)) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        let mut f = Some(f);
+        let out = ctx.run(
+            egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240., 160.))), ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    if let Some(f) = f.take() {
+                        f(&p);
+                    }
+                });
+            },
+        );
+        out.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    fn painted_len(shapes: &[egui::Shape]) -> f32 {
+        shapes
+            .iter()
+            .map(|s| match s {
+                egui::Shape::Path(p) => p.points.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>(),
+                egui::Shape::LineSegment { points, .. } => (points[1] - points[0]).length(),
+                _ => 0.,
+            })
+            .sum()
+    }
+
+    // The inspector must never offer a branch option the renderer ignores — that is exactly how
+    // "点了没反应" happens. Each table is checked against the codes the painter switches on.
+    #[test]
+    fn every_branch_option_in_the_inspector_is_handled_by_the_painter() {
+        use crate::editor::format_sidebar::{BRANCHES, ENDPOINTS, PATTERNS};
+        let classes = ["curve", "straight", "elbow", "roundedElbow", "bracket"];
+        for (label, code) in BRANCHES {
+            let short = code.rsplit('.').next().unwrap_or("");
+            assert!(classes.contains(&short), "分支形状「{label}」({code}) 没有对应的渲染分支");
+        }
+        assert_eq!(BRANCHES.len(), classes.len(), "渲染分支与菜单项数量不一致，说明有一边漏了");
+        let base = painted_shapes(|_| {}).len();
+        let ends = ["none", "triangle", "dot", "square", "diamond", "bar", "circle"];
+        for (label, code) in ENDPOINTS {
+            let short = code.rsplit('.').next().unwrap_or("");
+            assert!(ends.contains(&short), "终点「{label}」({code}) 没有对应的渲染分支");
+            let drawn = painted_shapes(|p| draw_endpoint(p, pos2(120., 80.), 1., code, Stroke::new(2_f32, Color::BLACK), 1.)).len() - base;
+            if short == "none" {
+                assert_eq!(drawn, 0, "终点「{label}」不该画任何东西");
+            } else {
+                assert!(drawn >= 1, "终点「{label}」({code}) 什么都没画出来");
+            }
+        }
+        for (label, code) in PATTERNS {
+            let drawn = painted_shapes(|p| patterned_line(p, vec![pos2(10., 10.), pos2(210., 10.)], Stroke::new(2_f32, Color::BLACK), code, 1.)).len() - base;
+            match *code {
+                "none" => assert_eq!(drawn, 0, "线型「{label}」不该画线"),
+                "solid" => assert_eq!(drawn, 1, "线型「{label}」应是一条连续的线"),
+                _ => assert!(drawn > 3, "线型「{label}」({code}) 应画成多段虚线而不是一条实线"),
+            }
+        }
+    }
+
+    #[test]
+    fn dash_patterns_keep_their_own_rhythm() {
+        let pts = vec![pos2(0., 0.), pos2(220., 0.)];
+        let run = |cycle: &[(f32, f32)]| dashed_polyline(&pts, Stroke::new(2_f32, Color::BLACK), cycle, 2.);
+        let dash = run(&[(3.5, 2.)]);
+        let expected = 220. * 3.5 / 5.5;
+        assert!((painted_len(&dash) - expected).abs() < 8., "虚线覆盖长度 {:.1}，期望约 {expected:.1}", painted_len(&dash));
+        let dot = run(&[(1., 2.)]);
+        assert!(painted_len(&dot) < painted_len(&dash), "点线应比虚线更稀");
+        let dash_dot = run(&[(7., 2.5), (1., 2.5)]);
+        let dash_count = dash.len();
+        let dash_dot_count = dash_dot.len();
+        assert!(dash_dot_count > dash_count / 2, "点划线每周期有两段，不应比虚线少一半以上");
+        assert_ne!(dash_count, dash_dot_count, "点划线必须与普通虚线区分开");
+        assert!((painted_len(&dash_dot) - 220. * 8. / 13.).abs() < 10., "点划线覆盖率不对");
+    }
+
+    #[test]
+    fn bracket_rail_sits_next_to_the_parent_and_siblings_share_it() {
+        let a = 100.;
+        let near = branch_rail(a, 260., 1., 1.);
+        let far = branch_rail(a, 300., 1., 1.);
+        assert_eq!(near, far, "同一父节点的兄弟必须共用同一条竖线，才会连成一个括号");
+        assert!(near > a && near < 260.);
+        assert!(branch_rail(a, 120., 1., 1.) < 120., "跨度很窄时竖线不能越过子主题边缘");
+        assert!(branch_rail(a, 260., -1., 1.) < a, "左侧分支的竖线方向相反");
     }
 }

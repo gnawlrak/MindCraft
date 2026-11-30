@@ -51,6 +51,17 @@ const LAYOUTS: Choices = &[
     ("timeline", "时间轴"),
 ];
 
+pub(crate) fn slide_theme(n: &Value) -> &str {
+    option(n, THEME, "default")
+}
+pub(crate) fn slide_aspect(n: &Value) -> &str {
+    option(n, ASPECT, "Auto")
+}
+/// `all-at-once` lists are not revealed step by step in the player.
+pub(crate) fn slide_delivery(n: &Value) -> &str {
+    option(n, DELIVERY, "one-by-one-drill-in")
+}
+
 fn options(n: &Value) -> Option<&Value> {
     n["extensions"]
         .as_array()?
@@ -465,7 +476,9 @@ impl<'a> Preview<'a> {
     }
 }
 
-fn palette(theme: &str) -> (Color, Color, Color) {
+// The fullscreen player renders with the same palette as this preview, so the
+// theme chosen here is exactly what the audience sees.
+pub(crate) fn palette(theme: &str) -> (Color, Color, Color) {
     let (bg, fg, accent) = match theme {
         "light" => (0xf4f4f4, 0x282828, 0x505962),
         "innocence" => (0xecf4e9, 0x28352a, 0x497a56),
@@ -866,10 +879,7 @@ impl Editor {
             _ => 16. / 9.,
         };
         if start_pitch {
-            self.pitch.active = true;
-            self.pitch.slide = 0;
-            self.pitch.revealed = 0;
-            self.pitch.transition = 0.0;
+            self.pitch.start();
         }
         let w = ui.available_width().max(1.).min(196. * ratio);
         let id = ui

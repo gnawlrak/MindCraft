@@ -182,7 +182,65 @@ fn field_menu(
                     st,
                 ));
             }
-            "分支形状" | "导图结构" => {
+            "分支形状" => {
+                // The button shows the shape that is actually selected, so five options stay tellable apart.
+                let (x0, x1) = (c.x - 9., c.x + 9.);
+                let (up, down) = (c.y - 6., c.y + 6.);
+                p.hline(x0..=c.x + 1., c.y, st);
+                let bend = |from: egui::Pos2, to: egui::Pos2| {
+                    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        [from, from + vec2(4., 0.), to - vec2(4., 0.), to],
+                        false,
+                        Color32::TRANSPARENT,
+                        st,
+                    ));
+                };
+                match current.rsplit('.').next().unwrap_or("") {
+                    "straight" => {
+                        p.line_segment([c, egui::pos2(x1, up)], st);
+                        p.line_segment([c, egui::pos2(x1, down)], st);
+                    }
+                    "elbow" => {
+                        let xj = c.x + 3.;
+                        p.line_segment([c, egui::pos2(xj, c.y)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(xj, down)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(x1, up)], st);
+                        p.line_segment([egui::pos2(xj, down), egui::pos2(x1, down)], st);
+                    }
+                    "roundedElbow" => {
+                        // Quarter turns, not an S: the corner leaves the spine and arrives vertical.
+                        let xj = c.x + 3.;
+                        for y in [up, down] {
+                            let dir = if y < c.y { -1.0_f32 } else { 1.0 };
+                            p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                                [
+                                    egui::pos2(xj - 3., c.y),
+                                    egui::pos2(xj, c.y),
+                                    egui::pos2(xj, y + dir * 3.),
+                                    egui::pos2(xj, y),
+                                ],
+                                false,
+                                Color32::TRANSPARENT,
+                                st,
+                            ));
+                            p.line_segment([egui::pos2(xj, y), egui::pos2(x1, y)], st);
+                        }
+                    }
+                    "bracket" => {
+                        // A brace overhangs its two stubs, which is what tells it apart from a plain elbow.
+                        let xj = c.x + 2.;
+                        p.line_segment([egui::pos2(xj, up - 2.5), egui::pos2(xj, down + 2.5)], st);
+                        p.line_segment([egui::pos2(xj, up), egui::pos2(x1, up)], st);
+                        p.line_segment([egui::pos2(xj, down), egui::pos2(x1, down)], st);
+                    }
+                    _ => {
+                        for y in [up, down] {
+                            bend(c, egui::pos2(x1, y));
+                        }
+                    }
+                }
+            }
+            "导图结构" => {
                 p.hline(c.x - 8. ..=c.x, c.y, st);
                 for dir in [-1., 1.] {
                     p.add(egui::Shape::line(
@@ -190,9 +248,7 @@ fn field_menu(
                         st,
                     ));
                 }
-                if id == "导图结构" {
-                    p.rect_filled(Rect::from_center_size(c, vec2(9., 5.)), 1., ink);
-                }
+                p.rect_filled(Rect::from_center_size(c, vec2(9., 5.)), 1., ink);
             }
             _ => {
                 p.rect_stroke(box_, 2., st, StrokeKind::Inside);
@@ -201,6 +257,55 @@ fn field_menu(
     }
     result
 }
+
+fn font_menu(ui: &mut Ui, id: &str, w: f32, current: &str, default_val: &str) -> Option<String> {
+    let mut result = None;
+    let face = crate::fonts::display_label(if current.is_empty() { default_val } else { current });
+    egui::ComboBox::from_id_salt(id)
+        .width(w)
+        .height(320.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .selected_text(face)
+        .icon(|ui, r, _, _, _| {
+            let c = r.center();
+            ui.painter().add(egui::Shape::line(
+                vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)],
+                Stroke::new(1_f32, ti_ink(ui)),
+            ));
+        })
+        .show_ui(ui, |ui| {
+            for &(name, val) in &[
+                ("默认", default_val),
+                ("无衬线", "sans-serif"),
+                ("等宽", "monospace"),
+            ] {
+                let active = current == val || (val == default_val && current.is_empty());
+                if ui.selectable_label(active, name).clicked() {
+                    result = Some(val.to_owned());
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            }
+            let list = crate::fonts::catalog();
+            for group in ["中文字体", "无衬线", "衬线", "手写与展示", "等宽代码", "用户字体"] {
+                let mut items = list.iter().filter(|e| e.group == group).peekable();
+                if items.peek().is_none() {
+                    continue;
+                }
+                ui.separator();
+                ui.label(RichText::new(group).size(11.0).weak());
+                for entry in items {
+                    let active = current.eq_ignore_ascii_case(&entry.family)
+                        || current.eq_ignore_ascii_case(&entry.label);
+                    if ui.selectable_label(active, &entry.label).clicked() {
+                        result = Some(entry.family.clone());
+                        ui.memory_mut(|m| m.close_popup());
+                    }
+                }
+            }
+        });
+    result
+}
+
 fn swatch(ui: &mut Ui, id: &str, w: f32, raw: &str, default: Color32) -> Option<String> {
     let mut c = if matches!(raw, "none" | "transparent") {
         Color32::TRANSPARENT
@@ -515,10 +620,14 @@ const THICK: &[(&str, &str)] = &[
     ("粗", "6px"),
     ("加粗", "8px"),
 ];
-const ENDPOINTS: &[(&str, &str)] = &[
+pub(crate) const ENDPOINTS: &[(&str, &str)] = &[
     ("无", "org.xmind.arrowShape.none"),
     ("三角", "org.xmind.arrowShape.triangle"),
     ("圆点", "org.xmind.arrowShape.dot"),
+    ("方块", "org.xmind.arrowShape.square"),
+    ("菱形", "org.xmind.arrowShape.diamond"),
+    ("竖杠", "org.xmind.arrowShape.bar"),
+    ("空心圆", "org.xmind.arrowShape.circle"),
 ];
 impl Editor {
     fn prop_menu(
@@ -685,19 +794,11 @@ impl Editor {
         rule(ui);
         if disclosure(ui, "文本", |_| {}) {
             ui.horizontal(|ui| {
-                self.prop_menu(
-                    ui,
-                    "字体",
-                    left,
-                    "fo:font-family",
-                    "NeverMind",
-                    None,
-                    &[
-                        ("NeverMind", "NeverMind"),
-                        ("无衬线", "sans-serif"),
-                        ("等宽", "monospace"),
-                    ],
-                );
+                let cur_font = self.selected_property("fo:font-family");
+                let font_val = if cur_font.is_empty() { "NeverMind" } else { cur_font.as_str() };
+                if let Some(choice) = font_menu(ui, "字体", left, font_val, "NeverMind") {
+                    self.patch_property("fo:font-family", json!(choice));
+                }
                 let px = s.map_or(30., |s| s.font);
                 let name = format!("{}", px.round());
                 self.prop_menu(
@@ -907,26 +1008,31 @@ impl Editor {
                     "solid",
                     Some(match pat.as_str() {
                         "dash" => "┄ ┄ ┄",
+                        "longDash" => "─ ─ ─",
                         "dot" => "· · · ·",
+                        "dashDot" => "┄ · ┄",
                         "none" => "∕",
                         _ => "────────",
                     }),
                     PATTERNS,
                 );
                 let end = self.selected_property("arrow-end-class");
+                let end_face = match end.rsplit('.').next().unwrap_or("") {
+                    "triangle" => "→",
+                    "dot" => "•",
+                    "square" => "■",
+                    "diamond" => "◆",
+                    "bar" => "▏",
+                    "circle" => "○",
+                    _ => "─",
+                };
                 self.prop_menu(
                     ui,
                     "终点",
                     small,
                     "arrow-end-class",
                     ENDPOINTS[0].1,
-                    Some(if end.ends_with("triangle") {
-                        "→"
-                    } else if end.ends_with("dot") {
-                        "•"
-                    } else {
-                        "─"
-                    }),
+                    Some(end_face),
                     ENDPOINTS,
                 );
             });
