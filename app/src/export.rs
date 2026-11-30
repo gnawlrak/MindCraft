@@ -486,6 +486,7 @@ fn render_rgba_bounded(sheet: &Value, doc: &Document, layout: usize, palette: us
         (img.width(), img.height(), px)
     });
 
+    eprintln!("PROBE thumb max_dim={max_dim} scale={scale} w={w} h={h}");
     let bg = if transparent_bg { Rgba([0, 0, 0, 0]) } else { Rgba([paper.r(), paper.g(), paper.b(), 255]) };
     let mut img = RgbaImage::from_pixel(w, h, bg);
 
@@ -1046,7 +1047,7 @@ mod tests {
 
         let thumb_png = to_thumbnail_png(&doc.sheets[0], &doc, 0, 0).unwrap();
         let thumb_img = image::load_from_memory(&thumb_png).unwrap().to_rgba8();
-        assert!(thumb_img.width() > 40 && thumb_img.width() <= 480);
+        assert!(thumb_img.width() > 40 && thumb_img.width() <= 480, "thumb {}x{}", thumb_img.width(), thumb_img.height());
         assert!(thumb_img.height() > 40 && thumb_img.height() <= 480);
 
         let trans_png = to_png_with_bg(&ctx, &doc.sheets[0], &doc, 0, 0, 1.0, true).unwrap();

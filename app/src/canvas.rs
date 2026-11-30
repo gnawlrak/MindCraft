@@ -2356,6 +2356,11 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         bounds = Rect::from_center_size(Pos2::ZERO, vec2(400., 240.));
     }
     bounds = bounds.expand(24.);
+    eprintln!("PROBE scene nodes={} first_w={:.1} bounds={:.1}x{:.1}", map.nodes.len(), map.nodes.first().map(|n| n.rect.width()).unwrap_or(-1.), bounds.width(), bounds.height());
+    if std::env::var_os("MINDCRAFT_EXPORT_PROBE").is_some() {
+        let sample = p.layout("城市漫步".to_owned(), egui::FontId::proportional(13.0), egui::Color32::WHITE, f32::INFINITY);
+        eprintln!("PROBE scene nodes={} first_w={:.1} cjk_w={:.1} bounds={:.1}x{:.1}", map.nodes.len(), map.nodes.first().map(|n| n.rect.width()).unwrap_or(-1.), sample.size().x, bounds.width(), bounds.height());
+    }
 
     let mut edges = Vec::new();
     for n in &map.nodes {
