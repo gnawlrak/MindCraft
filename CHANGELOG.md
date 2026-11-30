@@ -5,13 +5,16 @@ All notable changes to MindCraft will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- The `字体` menu, `全局字体`, `中日韩字体` and `系统字体` pickers now list the catalog above instead of three hard-coded names, and a pick repaints the canvas in that face.
 - Fullscreen Pitch Mode rebuilt as a presentation player: it now shares the sidebar preview's theme palette (all 7 `slide-appearance` themes), honours `slide-aspect-ratio` with a darkened letterbox mat, shows the ancestor breadcrumb, treats list delivery (`one-by-one-drill-in` / `all-at-once`) and `topic-slide-visibility` per topic, and folds the sheet title, root agenda and root note into the cover.
 - Slide typography is now relative to the slide box (`stage.height()/720`, clamped `0.55..2.4`) and shrinks bullet type (30/26/22/18 → 12) until the list fits, so text scales with the window in both `Auto` and fixed aspect ratios.
 
 ### Added
+- `app/src/fonts.rs`: a real font catalog — curated macOS families grouped as `中文字体` (PingFang SC, Hiragino Sans GB, Heiti SC/Light, Songti SC, Kaiti SC, Yuanti SC, Hiragino Mincho), `无衬线`, `衬线`, `手写与展示`, `等宽代码`, plus everything found in `/Library/Fonts` and `~/Library/Fonts`. Families load lazily on first use (validated by a throwaway render before registration) so startup is unaffected and text symbols never lose their fallback.
 - Pitch player chrome that hides itself while presenting: progress line, `N / total` counter, key hint (`空格 下一张 · ← 上一张 · N 备注 · F 全屏 · Esc 退出`), a presenter-notes band on `N`, `F` fullscreen toggle, `Home`/`End`/`PageUp`/`PageDown`, click-to-advance, right-click to go back, and an auto-hidden cursor after 2.2 s idle.
 
 ### Fixed
+- Picking a font no longer does nothing: `字体` used to offer `NeverMind` / `无衬线` / `等宽` where the first two rendered identically, and `全局字体` only accepted names the renderer never loaded.
 - The cover no longer eats the first `Space`: advancing from the cover now moves to the next slide instead of silently incrementing a counter.
 - Deck building no longer drops every topic past the 11th (`if idx > 9 { break }`), and no longer walks past 12 painted bullets without telling the presenter (`还有 N 项未显示`).
 

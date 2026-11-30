@@ -6,7 +6,7 @@
 | Multi-Tab & Global Shortcuts | `workspace.rs` | `workspace::tests::command_shortcuts_switch_and_close_tabs` |
 | Editor 44pt Toolbar, 28pt Status Bar & Sidebars | `interface.rs`, `editor.rs` | `interface::chrome_tests::*` |
 | Mind Map Canvas & Layouts | `canvas.rs`, `layouts.rs`, `navigation.rs`, `zones.rs` | `canvas::tests::*`, `layouts::tests::*`, `editor::zones::tests::*` |
-| Format Inspector (2-tab `样式`/`画布`) | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs` | `editor::format_sidebar::tests::*` |
+| Format Inspector (2-tab `样式`/`画布`) & Font Catalog | `format_sidebar.rs`, `topic_inspector.rs`, `map_inspector.rs`, `fonts.rs` | `editor::format_sidebar::tests::*`, `fonts::tests::*` |
 | Slide Sidebar & Preview | `slide_sidebar.rs` | `editor::slide_sidebar::tests::*` |
 | Fullscreen Pitch Player (themed deck, aspect letterbox, breadcrumbs, notes, auto-hiding chrome) | `pitch.rs`, `slide_sidebar.rs` | `pitch::tests::*` |
 | Outliner | `outliner.rs`, `editor.rs` | `editor::tests::outliner_indent_outdent_and_move_sibling_undo_cleanly` |

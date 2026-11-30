@@ -2,6 +2,7 @@ mod canvas;
 mod document;
 mod editor;
 mod export;
+mod fonts;
 mod gantt;
 mod import;
 mod interface;

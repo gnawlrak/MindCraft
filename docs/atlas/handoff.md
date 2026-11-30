@@ -38,6 +38,13 @@
 - `pitch.rs` is now a real presentation player rather than a simplified overlay: it shares `editor::slide_sidebar::{palette, slide_theme, slide_aspect, slide_delivery}` (so it can never disagree with the sidebar preview), letterboxes `16:9` / `4:3` / `9:16` / `3:4` over a `dim(bg)` mat, prints the ancestor breadcrumb, distinguishes `SlideKind::Cover | Section | Content`, honours `all-at-once` vs one-by-one delivery, and builds the cover from the sheet title + root agenda + root note.
 - Typography scales with the slide box (`s = (stage.height()/720).clamp(0.55, 2.4)`), and bullet type steps down from 30/26/22/18 until the list fits (floor `12s`); `cap = 12.min(shown)` keeps huge lists readable and reports `还有 N 项未显示`.
 - Interaction: first frame arms only, then `Space`/`→`/`↓`/`PageDown`/`Enter` advance, `←`/`↑`/`PageUp`/`Backspace` retreat, `Home`/`End` jump, `N` notes, `F` fullscreen, `H`/`?` hint, `Esc` exit; click advances, right click retreats. Idle > 2.2 s fades the chrome and hides the cursor; the footer carries a progress line, `N / total`, and the key hint.
+
 - Two old defects are gone: the cover swallowed the first `Space` (`reveals(cover) == 0`), and `if idx > 9 { break }` silently dropped the 11th+ topic.
 - `--panel pitch` / `pitch:<slide>` / `pitch:<slide>:<revealed>` / `-notes` drive screenshots; `interface.rs`'s pitch branch now falls through to `finish_frame`, otherwise the capture never saved.
 - Evidence: `app/shots/pitch/*.png` (9 frames, reviewed); untouched editor/home frames are pixel-identical to `app/shots/post-merge/*` (`changed=0/3,587,200`).
+
+## Expanded Font Support (latest)
+- Added `app/src/fonts.rs`: discovers 30+ curated macOS/system fonts across `中文字体` (PingFang SC, Hiragino Sans GB, Heiti SC, Heiti Light, Songti SC, Kaiti SC, Yuanti SC, Hiragino Mincho), `无衬线`, `衬线`, `手写与展示`, `等宽代码`, plus user-installed fonts from `/Library/Fonts` & `~/Library/Fonts`.
+- Lazy-loads selected font families on demand (`fonts::ensure_family`), deferring `FontFamily::Name` usage until `ctx.set_fonts` takes effect on the next frame (avoiding mid-frame egui panics), validates font bytes via `catch_unwind` before registration, and preserves `"cjk"`, `"symbols"` (`⇧`/`⌥`/`⌘`), and `"lucide"` icon fallbacks.
+- Wired per-topic `fo:font-family`, global `fo:font-family`, and `cjk-font-family` rendering in `canvas.rs`, and upgraded the font pickers in `topic_inspector.rs` & `map_inspector.rs` (`fonts::apply_global_system_font` / `reset_global_system_font`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **140 passed, 0 failed** (including `switching_font_mid_frame_never_panics_and_renders_on_next_frame` and `all_curated_catalog_fonts_load_and_render_without_panic`).

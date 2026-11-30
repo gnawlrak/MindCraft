@@ -201,6 +201,55 @@ fn field_menu(
     }
     result
 }
+
+fn font_menu(ui: &mut Ui, id: &str, w: f32, current: &str, default_val: &str) -> Option<String> {
+    let mut result = None;
+    let face = crate::fonts::display_label(if current.is_empty() { default_val } else { current });
+    egui::ComboBox::from_id_salt(id)
+        .width(w)
+        .height(320.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .selected_text(face)
+        .icon(|ui, r, _, _, _| {
+            let c = r.center();
+            ui.painter().add(egui::Shape::line(
+                vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)],
+                Stroke::new(1_f32, ti_ink(ui)),
+            ));
+        })
+        .show_ui(ui, |ui| {
+            for &(name, val) in &[
+                ("默认", default_val),
+                ("无衬线", "sans-serif"),
+                ("等宽", "monospace"),
+            ] {
+                let active = current == val || (val == default_val && current.is_empty());
+                if ui.selectable_label(active, name).clicked() {
+                    result = Some(val.to_owned());
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            }
+            let list = crate::fonts::catalog();
+            for group in ["中文字体", "无衬线", "衬线", "手写与展示", "等宽代码", "用户字体"] {
+                let mut items = list.iter().filter(|e| e.group == group).peekable();
+                if items.peek().is_none() {
+                    continue;
+                }
+                ui.separator();
+                ui.label(RichText::new(group).size(11.0).weak());
+                for entry in items {
+                    let active = current.eq_ignore_ascii_case(&entry.family)
+                        || current.eq_ignore_ascii_case(&entry.label);
+                    if ui.selectable_label(active, &entry.label).clicked() {
+                        result = Some(entry.family.clone());
+                        ui.memory_mut(|m| m.close_popup());
+                    }
+                }
+            }
+        });
+    result
+}
+
 fn swatch(ui: &mut Ui, id: &str, w: f32, raw: &str, default: Color32) -> Option<String> {
     let mut c = if matches!(raw, "none" | "transparent") {
         Color32::TRANSPARENT
@@ -685,19 +734,11 @@ impl Editor {
         rule(ui);
         if disclosure(ui, "文本", |_| {}) {
             ui.horizontal(|ui| {
-                self.prop_menu(
-                    ui,
-                    "字体",
-                    left,
-                    "fo:font-family",
-                    "NeverMind",
-                    None,
-                    &[
-                        ("NeverMind", "NeverMind"),
-                        ("无衬线", "sans-serif"),
-                        ("等宽", "monospace"),
-                    ],
-                );
+                let cur_font = self.selected_property("fo:font-family");
+                let font_val = if cur_font.is_empty() { "NeverMind" } else { cur_font.as_str() };
+                if let Some(choice) = font_menu(ui, "字体", left, font_val, "NeverMind") {
+                    self.patch_property("fo:font-family", json!(choice));
+                }
                 let px = s.map_or(30., |s| s.font);
                 let name = format!("{}", px.round());
                 self.prop_menu(

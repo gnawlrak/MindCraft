@@ -252,9 +252,9 @@ struct Summary<'a> { index: usize, range: RangeInclusive<usize>, data: &'a Value
 struct Node<'a> {
     data: &'a Value, parent: Option<usize>, kids: Vec<usize>, end: usize,
     side: f32, depth: usize, accent: Color, fill: Color, rect: Rect, span: f32,
-    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_serif: bool,
+    font: f32, wrap: f32, pad: Vec2, labels: String, note: bool, cjk_font: &'a str,
     image: Option<TopicImage<'a>>,
-    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, mono: bool,
+    fg: Color, bold: bool, italic: bool, underline: bool, strike: bool, font_family: &'a str,
     align: egui::Align, transform:&'a str, endpoint:&'a str, shape: &'a str, line_class: &'a str, line_pattern: &'a str,
     border_pattern: &'a str, compact: bool, classic: bool, line: Stroke, border: Stroke,
     summary: bool, summaries: Vec<Summary<'a>>,
@@ -274,8 +274,15 @@ impl Node<'_> {
     fn anchor_y(&self) -> f32 { if self.shape=="underline" {self.rect.bottom()} else {self.rect.center().y} }
 
     fn galley(&self, p: &Painter, z: f32) -> Arc<egui::Galley> {
+        let primary_family = crate::fonts::ensure_family(p.ctx(), self.font_family)
+            .unwrap_or(egui::FontFamily::Proportional);
+        let cjk_override = if !self.cjk_font.is_empty() {
+            crate::fonts::ensure_family(p.ctx(), self.cjk_font)
+        } else {
+            None
+        };
         let format = egui::TextFormat {
-            font_id: if self.mono {FontId::monospace(self.font*z)} else {FontId::proportional(self.font*z)}, color: self.fg, italics: self.italic,
+            font_id: FontId::new(self.font*z, primary_family), color: self.fg, italics: self.italic,
             underline: if self.underline {Stroke::new(z,self.fg)} else {Stroke::NONE},
             strikethrough: if self.strike {Stroke::new(z,self.fg)} else {Stroke::NONE},
             ..Default::default()
@@ -284,9 +291,9 @@ impl Node<'_> {
         job.halign = self.align;
         job.wrap.max_width = self.wrap*z;
         let title:std::borrow::Cow<'_,str>=match self.transform {"uppercase"=>self.title().to_uppercase().into(),"lowercase"=>self.title().to_lowercase().into(),_=>self.title().into()};
-        if self.cjk_serif {
+        if let Some(cjk_fam) = cjk_override {
             let mut start=0; let mut prev=false;
-            let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=egui::FontFamily::Name("Songti SC".into());}job.append(s,0.,f);};
+            let append=|job:&mut egui::text::LayoutJob,s:&str,cjk:bool| {let mut f=format.clone();if cjk {f.font_id.family=cjk_fam.clone();}job.append(s,0.,f);};
             for (i,c) in title.char_indices() {let next=matches!(c as u32,0x3000..=0x30ff|0x3400..=0x9fff|0xac00..=0xd7af|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x3134f);if i>0 && next!=prev {append(&mut job,&title[start..i],prev);start=i;}prev=next;}
             append(&mut job,&title[start..],prev);
         } else {job.append(&title,0.,format);}
@@ -294,22 +301,7 @@ impl Node<'_> {
     }
 }
 
-fn map_songti(ctx:&egui::Context) -> bool {
-    let family=egui::FontFamily::Name("Songti SC".into());
-    if ctx.fonts(|f|f.families().contains(&family)) {return true;}
-    let id=egui::Id::new("map-songti-load");
-    if !ctx.data(|d|d.get_temp::<bool>(id).unwrap_or(false)) {
-        ctx.data_mut(|d|d.insert_temp(id,true));
-        if let Ok(data)=std::fs::read("/System/Library/Fonts/Supplemental/Songti.ttc") {
-            use egui::epaint::text::{FontInsert,FontPriority,InsertFontFamily};
-            ctx.add_font(FontInsert::new("map-songti",egui::FontData::from_owned(data),vec![InsertFontFamily{family,priority:FontPriority::Highest}]));
-            ctx.request_repaint();
-        }
-    }
-    false
-}
-
-struct Map<'a> { nodes: Vec<Node<'a>>, layout: usize, colors: Vec<Color>, floats: Vec<&'a Value>, theme: &'a Value, sheet:&'a Value, cjk_serif:bool, compact: bool, classic: bool, dark_paper: bool }
+struct Map<'a> { nodes: Vec<Node<'a>>, layout: usize, colors: Vec<Color>, floats: Vec<&'a Value>, theme: &'a Value, sheet:&'a Value, cjk_font:&'a str, compact: bool, classic: bool, dark_paper: bool }
 impl<'a> Map<'a> {
     fn build(p: &Painter, sheet: &'a Value, layout: usize, palette: usize) -> Self {
         Self::build_with_theme(p, sheet, layout, palette, false)
@@ -323,8 +315,8 @@ impl<'a> Map<'a> {
         if colors.is_empty() {colors.extend(PALETTES[palette % PALETTES.len()].map(rgb));}
         let classic = palette==0 && sheet["branchbookPalette"].is_null() && !has_colors
             && !["centralTopic","mainTopic","subTopic","floatingTopic"].iter().any(|role| theme[*role]["properties"].is_object());
-        let cjk_serif=map_style.text("cjk-font-family")=="Songti SC" && map_songti(p.ctx());
-        let mut m = Self {nodes: vec![], layout, colors, floats: vec![], theme,sheet,cjk_serif,compact: sheet["compactLayoutModeLevel"]=="Second",classic,dark_paper};
+        let cjk_font = map_style.text("cjk-font-family");
+        let mut m = Self {nodes: vec![], layout, colors, floats: vec![], theme,sheet,cjk_font,compact: sheet["compactLayoutModeLevel"]=="Second",classic,dark_paper};
         let root = &sheet["rootTopic"];
         if !root.is_object() {return m;}
         m.collect(p, root, None, 0, 1., INK, "centralTopic");
@@ -415,9 +407,9 @@ impl<'a> Map<'a> {
         });
         let i = self.nodes.len();
         let mut n = Node { data:v, parent, kids:vec![], end:i+1, side, depth, accent, fill, rect:Rect::NOTHING, span:0., font, wrap, pad, labels,
-            shape, cjk_serif:self.cjk_serif,transform:style.text("fo:text-transform"),endpoint:branch_style.text("arrow-end-class"),compact: self.compact, classic,
+            shape, cjk_font:self.cjk_font,transform:style.text("fo:text-transform"),endpoint:branch_style.text("arrow-end-class"),compact: self.compact, classic,
             line_class:branch_style.text("line-class").rsplit('.').next().unwrap_or(""), line_pattern:branch_style.text("line-pattern"), border_pattern:style.text("border-line-pattern"),
-            mono:matches!(style.text("fo:font-family"),"monospace"|"Menlo"|"Courier New"),
+            font_family:style.text("fo:font-family"),
             align:match style.text("fo:text-align"){"left"|"start"=>egui::Align::Min,"right"|"end"=>egui::Align::Max,_=>egui::Align::Center},
             strike: style.text("fo:text-decoration").split_whitespace().any(|d|d=="line-through"),
             note: v["notes"].as_object().is_some_and(|o| !o.is_empty()), image: TopicImage::from_topic(v), fg, bold,
@@ -2549,5 +2541,37 @@ mod tests {
             egui::Event::PointerButton { pos: btn, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
         ]);
         assert_eq!(actions, vec![Action::Child("st".into())]);
+    }
+
+    #[test]
+    fn topic_font_family_reaches_the_node_and_falls_back_to_the_default() {
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let sheet = json!({
+            "id": "fonts",
+            "rootTopic": {
+                "id": "root",
+                "title": "Root",
+                "children": { "attached": [
+                    { "id": "a", "title": "Alpha", "style": { "properties": { "fo:font-family": "Menlo" } } },
+                    { "id": "b", "title": "Bravo" },
+                    { "id": "c", "title": "Charlie", "style": { "properties": { "cjk-font-family": "Songti SC", "fo:font-family": "NeverMind" } } }
+                ] }
+            }
+        });
+        let mut seen = vec![];
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    let map = Map::build(&p, &sheet, 0, 0);
+                    seen = map.nodes.iter().map(|n| (n.title().to_owned(), n.font_family.to_owned())).collect();
+                });
+            });
+        }
+        let family = |t: &str| seen.iter().find(|(title, _)| title == t).map(|(_, f)| f.clone()).unwrap_or_default();
+        assert_eq!(family("Alpha"), "Menlo");
+        assert_eq!(family("Bravo"), "");
+        assert_eq!(family("Charlie"), "NeverMind");
     }
 }
