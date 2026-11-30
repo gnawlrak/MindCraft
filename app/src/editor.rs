@@ -852,6 +852,9 @@ pub struct Editor {
     pub export_expand_folded: bool,
     pub save_thumbnail: bool,
     pub freeform_warn_open: bool,
+    pub md_sync: Option<crate::md_sync::MarkdownSource>,
+    pub md_conflict: Option<(String, Option<std::time::SystemTime>, u64)>,
+    last_md_poll: std::time::Instant,
     pub just_saved: Option<PathBuf>,
     pub(crate) last_message: String,
     pub(crate) message_at: Option<std::time::Instant>,
@@ -911,6 +914,9 @@ impl Editor {
             export_expand_folded: true,
             save_thumbnail: true,
             freeform_warn_open: false,
+            md_sync: None,
+            md_conflict: None,
+            last_md_poll: std::time::Instant::now(),
             just_saved: None,
             last_message: String::new(),
             message_at: None,
@@ -2184,16 +2190,43 @@ impl Editor {
         self.redo.clear();
         self.panel = Panel::None;
         self.left = LeftPanel::Closed;
+        self.md_sync = None;
+        self.md_conflict = None;
         self.message.clear();
         self.activate_sheet(0);
     }
     pub fn load(&mut self, p: PathBuf) {
         let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
         let fallback = p.file_stem().and_then(|s| s.to_str()).unwrap_or("导入导图");
+        if matches!(ext.as_str(), "md" | "markdown") {
+            match std::fs::read_to_string(&p) {
+                Ok(text) => {
+                    let (doc, frontmatter) = crate::md_sync::parse_markdown_file(&text, fallback);
+                    if doc.sheets.is_empty() {
+                        self.message = "文件没有画布".into();
+                        return;
+                    }
+                    if self.confirm() {
+                        let mtime = crate::md_sync::file_mtime(&p);
+                        let hash = crate::md_sync::content_hash(&text);
+                        self.reset(doc, Some(p.clone()));
+                        self.imported = false;
+                        self.dirty = false;
+                        self.md_sync = Some(crate::md_sync::MarkdownSource {
+                            path: p,
+                            frontmatter,
+                            last_mtime: mtime,
+                            last_hash: hash,
+                        });
+                        self.last_md_poll = std::time::Instant::now();
+                        self.message = "已以 Markdown 双向同步模式打开".into();
+                    }
+                }
+                Err(e) => self.message = format!("打开失败：{}: {e}", p.display()),
+            }
+            return;
+        }
         let loaded = match ext.as_str() {
-            "md" | "markdown" => std::fs::read_to_string(&p)
-                .map(|s| crate::import::import_markdown(&s, fallback))
-                .map_err(|e| format!("{}: {e}", p.display())),
             "opml" => std::fs::read_to_string(&p)
                 .map_err(|e| format!("{}: {e}", p.display()))
                 .and_then(|s| crate::import::import_opml(&s, fallback)),
@@ -2212,6 +2245,48 @@ impl Editor {
             }
             Ok(_) => self.message = "文件没有画布".into(),
             Err(e) => self.message = format!("打开失败：{e}"),
+        }
+    }
+    pub fn poll_markdown_sync(&mut self) {
+        if self.md_sync.is_none() || self.md_conflict.is_some() || self.last_md_poll.elapsed().as_secs_f32() < 1.0 {
+            return;
+        }
+        self.last_md_poll = std::time::Instant::now();
+        let Some(src) = self.md_sync.as_ref() else { return; };
+        let Some((text, mtime, hash)) = crate::md_sync::poll_external_change(src) else { return; };
+        if self.dirty {
+            self.md_conflict = Some((text, mtime, hash));
+            self.message = "检测到外部 Markdown 修改，请选择同步方式".into();
+        } else {
+            self.apply_external_markdown(text, mtime, hash);
+            self.message = "检测到外部修改，已自动刷新 Markdown".into();
+        }
+    }
+    pub fn apply_external_markdown(&mut self, text: String, mtime: Option<std::time::SystemTime>, hash: u64) {
+        let Some(fallback) = self.md_sync.as_ref().map(|s| {
+            s.path.file_stem().and_then(|n| n.to_str()).unwrap_or("Markdown").to_owned()
+        }) else { return; };
+        let (doc, fm) = crate::md_sync::parse_markdown_file(&text, &fallback);
+        if doc.sheets.is_empty() {
+            return;
+        }
+        let prev_sel = self.selected.clone();
+        self.doc = doc;
+        self.index = 0;
+        self.dirty = false;
+        self.edit = None;
+        self.undo.clear();
+        self.redo.clear();
+        if self.path_to(&prev_sel).is_some() {
+            self.selected = prev_sel;
+        } else {
+            self.selected = root_id(&self.doc.sheets[0]);
+        }
+        self.selection = vec![self.selected.clone()];
+        if let Some(src) = self.md_sync.as_mut() {
+            src.frontmatter = fm;
+            src.last_mtime = mtime;
+            src.last_hash = hash;
         }
     }
     pub fn open(&mut self) {
@@ -2324,6 +2399,24 @@ impl Editor {
     pub fn save(&mut self, as_copy: bool) {
         if let Some(s) = self.edit.take() {
             self.apply(Action::Commit(self.selected.clone(), s));
+        }
+        if !as_copy && !self.doc_has_freeform() {
+            if let Some(src) = self.md_sync.as_mut() {
+                match crate::md_sync::write_markdown_back(&self.doc, src) {
+                    Ok(imgs) => {
+                        self.dirty = false;
+                        self.just_saved = Some(src.path.clone());
+                        self.clear_autosave();
+                        self.message = if imgs == 0 {
+                            "已双向回写 Markdown".into()
+                        } else {
+                            format!("已双向回写 Markdown（含 {imgs} 张图片）")
+                        };
+                    }
+                    Err(e) => self.message = format!("回写失败：{e}"),
+                }
+                return;
+            }
         }
         let target_ext = self.save_extension();
         let force_new_ext = self.doc_has_freeform()

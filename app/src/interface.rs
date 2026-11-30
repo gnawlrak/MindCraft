@@ -922,6 +922,13 @@ impl Editor {
                         let count = topic_count(&self.sheet()["rootTopic"]);
                         let count_label = format!("主题: {} / {}", self.selection.len(), count);
                         ui.label(RichText::new(count_label).size(11.5).color(p.muted));
+                        if self.is_freeform() {
+                            divider(ui, 10.);
+                            ui.label(RichText::new("自由模式 · .mindcraft").size(11.).color(p.acc));
+                        } else if self.md_sync.is_some() {
+                            divider(ui, 10.);
+                            ui.label(RichText::new("MD 双向同步").size(11.).color(p.acc));
+                        }
                     });
                 });
             });
@@ -1024,6 +1031,7 @@ impl Editor {
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             self.load(p);
         }
+        self.poll_markdown_sync();
         self.keys(ctx);
         let title = self
             .path
@@ -1163,6 +1171,32 @@ impl Editor {
         }
         self.maybe_autosave();
         self.finish_frame(ctx);
+        if let Some((ext_text, mtime, hash)) = self.md_conflict.clone() {
+            let p = ChromePalette::new(self.dark_mode);
+            egui::Window::new("Markdown 外部已修改")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 54.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label("检测到外部程序修改了当前同步的 Markdown 文件，且你当前有未保存的画布改动。");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("保留本地修改").clicked() {
+                            if let Some(src) = self.md_sync.as_mut() {
+                                src.last_mtime = mtime;
+                                src.last_hash = hash;
+                            }
+                            self.md_conflict = None;
+                        }
+                        if ui.add(egui::Button::new(RichText::new("加载外部版本").color(Color32::WHITE)).fill(p.acc)).clicked() {
+                            self.apply_external_markdown(ext_text, mtime, hash);
+                            self.md_conflict = None;
+                            self.message = "已加载外部 Markdown 版本".into();
+                        }
+                    });
+                });
+        }
         if self.freeform_warn_open {
             let p = ChromePalette::new(self.dark_mode);
             egui::Window::new("切换到自由模式？")

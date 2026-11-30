@@ -10,6 +10,7 @@ mod layouts;
 mod library;
 mod macos_window;
 mod math;
+mod md_sync;
 mod outliner;
 mod paths;
 mod pdf_export;

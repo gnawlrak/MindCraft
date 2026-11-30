@@ -64,12 +64,13 @@ impl LibraryPalette {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-enum Page { Recent, All, Stars, Examples, Removed }
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Page { Recent, All, Stars, Examples, Removed, Folder(PathBuf) }
 impl Page {
-    fn title(self) -> &'static str { match self {
-        Self::Recent=>"最近", Self::All=>"所有导图", Self::Stars=>"收藏", Self::Examples=>"模板中心",
-        Self::Removed=>"已移除",
+    fn title(&self) -> std::borrow::Cow<'_, str> { match self {
+        Self::Recent=>"最近".into(), Self::All=>"所有导图".into(), Self::Stars=>"收藏".into(), Self::Examples=>"模板中心".into(),
+        Self::Removed=>"已移除".into(),
+        Self::Folder(p)=>p.file_name().and_then(|s|s.to_str()).unwrap_or("文件夹").into(),
     }}
 }
 
@@ -82,6 +83,7 @@ pub enum Choice {
     Template(String),
     Resume,
     Settings,
+    AddFolder,
     BatchExport {
         paths: Vec<PathBuf>,
         format: crate::export::BatchExportFormat,
@@ -108,6 +110,8 @@ pub struct Library {
     warning: Option<&'static str>,
     previews: HashMap<PathBuf, Option<TextureHandle>>,
     pending: Option<(PathBuf, mpsc::Receiver<Option<ColorImage>>)>,
+    pub mounted_folders: Vec<PathBuf>,
+    expanded_folders: BTreeSet<PathBuf>,
     pub batch_mode: bool,
     pub batch_selected: BTreeSet<PathBuf>,
     pub batch_format: crate::export::BatchExportFormat,
@@ -141,6 +145,16 @@ impl Library {
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect();
+        let mut mounted_folders = Vec::new();
+        if let Some(dirs) = saved["folders"].as_array() {
+            for d in dirs {
+                if let Some(p) = d.as_str().map(PathBuf::from) {
+                    if p.is_absolute() && !mounted_folders.contains(&p) {
+                        mounted_folders.push(p);
+                    }
+                }
+            }
+        }
         Self {
             entries,
             store,
@@ -157,6 +171,8 @@ impl Library {
             warning: None,
             previews: HashMap::new(),
             pending: None,
+            mounted_folders,
+            expanded_folders: BTreeSet::new(),
             batch_mode: false,
             batch_selected: BTreeSet::new(),
             batch_format: crate::export::BatchExportFormat::Pdf,
@@ -181,11 +197,13 @@ impl Library {
             #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
             let files: Vec<_> = self.entries.iter().map(|e| json!({"path": e.path, "favorite": e.favorite,"removed":e.removed})).collect();
             let fav_tpls: Vec<_> = self.starred_templates.iter().cloned().collect();
+            let folders: Vec<_> = self.mounted_folders.iter().collect();
             let mut f = opts.open(&tmp)?;
             f.write_all(&serde_json::to_vec(&json!({
                 "version": 1,
                 "demoFavorite": self.demo_star,
                 "favoriteTemplates": fav_tpls,
+                "folders": folders,
                 "showPreviews": self.settings.show_previews,
                 "settings": self.settings.to_json(),
                 "files": files
@@ -225,9 +243,30 @@ impl Library {
         self.previews.insert(p, image.map(|i| ctx.load_texture("library thumbnail", i, TextureOptions::LINEAR)));
     }
 
+    pub fn add_folder(&mut self, dir: PathBuf) {
+        let canon = dir.canonicalize().unwrap_or(dir);
+        if !canon.is_dir() {
+            return;
+        }
+        if !self.mounted_folders.contains(&canon) {
+            self.mounted_folders.push(canon.clone());
+        }
+        self.expanded_folders.insert(canon.clone());
+        self.navigate(Page::Folder(canon));
+        self.persist();
+    }
+
+    pub fn remove_folder(&mut self, dir: &Path) {
+        self.mounted_folders.retain(|p| p != dir);
+        if matches!(&self.page, Page::Folder(p) if p.starts_with(dir)) {
+            self.navigate(Page::Recent);
+        }
+        self.persist();
+    }
+
     fn navigate(&mut self, page:Page) {
         self.page=page; self.query.clear(); self.searching=false; self.focus_search=false;self.selected=None;
-        if matches!(page, Page::Examples | Page::Removed) {
+        if matches!(self.page, Page::Examples | Page::Removed) {
             self.batch_mode = false;
             self.batch_selected.clear();
         }
@@ -235,6 +274,17 @@ impl Library {
 
     fn cards(&self)->Vec<(Choice,String,bool)> {
         let q=self.query.trim().to_lowercase(); let mut cards=Vec::new();
+        if let Page::Folder(ref dir) = self.page {
+            let (_, files) = scan_folder(dir);
+            for path in files {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                if name.to_lowercase().contains(&q) {
+                    let fav = self.entries.iter().any(|e| e.path == path && e.favorite);
+                    cards.push((Choice::Path(path), name, fav));
+                }
+            }
+            return cards;
+        }
         if !matches!(self.page,Page::Examples) {
             for e in &self.entries {
                 if e.removed!=(self.page==Page::Removed) || (self.page==Page::Stars && !e.favorite){continue;}
@@ -310,19 +360,97 @@ impl Library {
         let scroll = Rect::from_min_max(pos2(left, side.top() + 90.), pos2(side.right() - 12., if can_resume { resume } else { footer } - 6.));
         ui.scope_builder(UiBuilder::new().max_rect(scroll), |ui| {
             ScrollArea::vertical().id_salt("library-navigation").show(ui, |ui| {
-                let (content, _) = ui.allocate_exact_size(vec2(width, if self.expanded { 280. } else { 244. }), Sense::hover());
+                let shift = if self.expanded { 0. } else { 36. };
+                let mut folder_rows: Vec<(PathBuf, usize, bool, bool)> = Vec::new();
+                fn collect_tree(
+                    dir: &Path,
+                    depth: usize,
+                    expanded: &BTreeSet<PathBuf>,
+                    out: &mut Vec<(PathBuf, usize, bool, bool)>,
+                ) {
+                    if depth > 5 || out.len() >= 180 {
+                        return;
+                    }
+                    let (subdirs, _) = scan_folder(dir);
+                    let is_open = expanded.contains(dir);
+                    out.push((dir.to_path_buf(), depth, !subdirs.is_empty(), is_open));
+                    if is_open {
+                        for sub in subdirs {
+                            collect_tree(&sub, depth + 1, expanded, out);
+                        }
+                    }
+                }
+                for root in &self.mounted_folders {
+                    collect_tree(root, 0, &self.expanded_folders, &mut folder_rows);
+                }
+                let base_h = if self.expanded { 280. } else { 244. };
+                let extra_h = 34. + folder_rows.len() as f32 * 28.;
+                let (content, _) = ui.allocate_exact_size(vec2(width, base_h + extra_h), Sense::hover());
                 let row = |y: f32| Rect::from_min_size(content.min + vec2(0., y), vec2(width, 32.));
-                if nav(ui, row(4.), Page::Recent.title(), '\u{e24f}', self.page == Page::Recent, false, pal) { self.navigate(Page::Recent); }
+                if nav(ui, row(4.), &Page::Recent.title(), '\u{e24f}', self.page == Page::Recent, false, pal) { self.navigate(Page::Recent); }
                 if nav(ui, row(40.), "打开本地文件", '\u{e0cd}', false, false, pal) { choice = Some(Choice::Open); }
                 ui.painter().hline(content.x_range(), content.top() + 82., Stroke::new(1_f32, pal.line));
                 let group = row(88.);
                 if nav(ui, group, "我的导图", '\u{e045}', false, false, pal) { self.expanded = !self.expanded; }
                 glyph(ui, group.right_center() - vec2(15., 0.), if self.expanded { '\u{e071}' } else { '\u{e073}' }, 12., pal.muted);
-                if self.expanded && nav(ui, row(124.), Page::All.title(), '\u{e0f8}', self.page == Page::All, false, pal) { self.navigate(Page::All); }
-                let shift = if self.expanded { 0. } else { 36. };
+                if self.expanded && nav(ui, row(124.), &Page::All.title(), '\u{e0f8}', self.page == Page::All, false, pal) { self.navigate(Page::All); }
                 ui.painter().hline(content.x_range(), content.top() + 166. - shift, Stroke::new(1_f32, pal.line));
                 for (page, y, icon) in [(Page::Stars, 172., '\u{e179}'), (Page::Examples, 208., '\u{e063}'), (Page::Removed, 244., '\u{e18d}')] {
-                    if nav(ui, row(y - shift), page.title(), icon, self.page == page, false, pal) { self.navigate(page); }
+                    if nav(ui, row(y - shift), &page.title(), icon, self.page == page, false, pal) { self.navigate(page); }
+                }
+
+                let fy_head = content.top() + 286. - shift;
+                ui.painter().hline(content.x_range(), fy_head - 4., Stroke::new(1_f32, pal.line));
+                text_left(ui, pos2(content.left() + 8., fy_head + 12.), "本地文件夹", 11., pal.muted, true);
+                let add_rect = Rect::from_center_size(pos2(content.right() - 14., fy_head + 12.), vec2(20., 20.));
+                let add_hit = click(ui, add_rect, "添加本地文件夹");
+                if add_hit.hovered() {
+                    ui.painter().rect_filled(add_rect, 5., pal.selected);
+                }
+                glyph(ui, add_rect.center(), '\u{e140}', 12., pal.muted);
+                if add_hit.clicked() {
+                    choice = Some(Choice::AddFolder);
+                }
+
+                let mut fy = fy_head + 28.;
+                let mut remove_root: Option<PathBuf> = None;
+                for (path, depth, has_kids, is_open) in folder_rows {
+                    let r = Rect::from_min_size(pos2(content.left(), fy), vec2(width, 26.));
+                    let indent = depth as f32 * 12.;
+                    let active = matches!(&self.page, Page::Folder(cur) if cur == &path);
+                    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("文件夹");
+                    let hit = click(ui, r, name);
+                    if active || hit.hovered() {
+                        ui.painter().rect_filled(r, 7., pal.selected);
+                    }
+                    if has_kids {
+                        let chev = Rect::from_min_size(pos2(r.left() + 4. + indent, r.top() + 3.), vec2(16., 20.));
+                        let ch_hit = click(ui, chev, if is_open { "折叠文件夹" } else { "展开文件夹" });
+                        glyph(ui, chev.center(), if is_open { '\u{e071}' } else { '\u{e073}' }, 10., pal.muted);
+                        if ch_hit.clicked() {
+                            if !self.expanded_folders.remove(&path) {
+                                self.expanded_folders.insert(path.clone());
+                            }
+                        }
+                    }
+                    glyph(ui, pos2(r.left() + 26. + indent, r.center().y), '\u{e0cd}', 13., if active { pal.accent } else { pal.muted });
+                    text_left(ui, pos2(r.left() + 38. + indent, r.center().y), name, 12.5, if active { pal.accent } else { pal.text }, active);
+                    if hit.clicked() {
+                        self.expanded_folders.insert(path.clone());
+                        self.navigate(Page::Folder(path.clone()));
+                    }
+                    if depth == 0 {
+                        hit.context_menu(|ui| {
+                            if crate::interface::menu_item_danger(ui, Some('\u{e18d}'), "从侧栏移除文件夹", true).clicked() {
+                                remove_root = Some(path.clone());
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                    fy += 28.;
+                }
+                if let Some(rm) = remove_root {
+                    self.remove_folder(&rm);
                 }
             });
         });
@@ -357,7 +485,7 @@ impl Library {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
             }
-            text_left(ui, pos2(x, top + topbar_h * 0.5), self.page.title(), 17., pal.text, true);
+            text_left(ui, pos2(x, top + topbar_h * 0.5), &self.page.title(), 17., pal.text, true);
 
             // Top-right primary CTA ("+ 新建导图") + search button
             let new_btn = Rect::from_min_size(pos2(right - 92., top + 11.), vec2(92., 30.));
@@ -372,7 +500,7 @@ impl Library {
             glyph(ui, search_btn.center(), if self.searching { '\u{e1b1}' } else { '\u{e154}' }, 15., pal.text);
             if sr.clicked() { self.searching = !self.searching; self.focus_search = self.searching; if !self.searching { self.query.clear(); } }
 
-            if !self.searching && matches!(self.page, Page::Recent | Page::All | Page::Stars) {
+            if !self.searching && matches!(self.page, Page::Recent | Page::All | Page::Stars | Page::Folder(_)) {
                 let batch_btn = Rect::from_min_size(pos2(search_btn.left() - 88., top + 11.), vec2(80., 30.));
                 let br = click(ui, batch_btn, "批量导出");
                 let active = self.batch_mode;
@@ -421,6 +549,64 @@ impl Library {
             }
             let cards = self.cards();
             let mut grid_top = top + topbar_h + 18.;
+            let mut next_folder: Option<PathBuf> = None;
+            let folder_subdirs: Vec<PathBuf> = if let Page::Folder(ref dir) = self.page {
+                let (subdirs, _) = scan_folder(dir);
+                let q = self.query.trim().to_lowercase();
+                if q.is_empty() {
+                    subdirs
+                } else {
+                    subdirs.into_iter().filter(|d| d.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase().contains(&q)).collect()
+                }
+            } else {
+                Vec::new()
+            };
+            if let Page::Folder(ref current) = self.page {
+                let mount = self.mounted_folders.iter().find(|m| current.starts_with(m)).cloned();
+                let mut crumbs = Vec::new();
+                if let Some(root) = mount {
+                    let mut acc = root.clone();
+                    crumbs.push((root.file_name().and_then(|s| s.to_str()).unwrap_or("文件夹").to_owned(), acc.clone()));
+                    if let Ok(rel) = current.strip_prefix(&root) {
+                        for comp in rel.components() {
+                            acc.push(comp);
+                            crumbs.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
+                        }
+                    }
+                } else {
+                    crumbs.push((current.file_name().and_then(|s| s.to_str()).unwrap_or("文件夹").to_owned(), current.clone()));
+                }
+                let crumb_rect = Rect::from_min_max(pos2(x, grid_top - 6.), pos2(right, grid_top + 20.));
+                ui.scope_builder(UiBuilder::new().max_rect(crumb_rect), |ui| {
+                    ui.horizontal_centered(|ui| {
+                        for (idx, (label, path)) in crumbs.iter().enumerate() {
+                            if idx > 0 {
+                                ui.label(RichText::new("/").size(12.).color(pal.muted));
+                            }
+                            if ui.selectable_label(path == current, RichText::new(label).size(12.5)).clicked() {
+                                next_folder = Some(path.clone());
+                            }
+                        }
+                    });
+                });
+                grid_top = crumb_rect.bottom() + 8.;
+                if !folder_subdirs.is_empty() && !self.batch_mode {
+                    let sub_rect = Rect::from_min_max(pos2(x, grid_top), pos2(right, grid_top + 32.));
+                    ui.scope_builder(UiBuilder::new().max_rect(sub_rect), |ui| {
+                        ScrollArea::horizontal().id_salt("folder-subdirs").show(ui, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                for sub in &folder_subdirs {
+                                    let name = sub.file_name().and_then(|s| s.to_str()).unwrap_or("子文件夹");
+                                    if ui.button(format!("📁 {name}")).clicked() {
+                                        next_folder = Some(sub.clone());
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    grid_top = sub_rect.bottom() + 10.;
+                }
+            }
             if self.batch_mode {
                 let bar = Rect::from_min_max(pos2(x, top + topbar_h + 10.), pos2(right, top + topbar_h + 44.));
                 ui.painter().rect(bar, 8., pal.side, Stroke::new(1_f32, pal.line), StrokeKind::Inside);
@@ -484,13 +670,13 @@ impl Library {
             let area = Rect::from_min_max(pos2(x, grid_top), pos2(right, bounds.bottom() - 16.));
             ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                 if let Some(msg) = self.warning { ui.colored_label(pal.muted, msg); }
-                if cards.is_empty() {
+                if cards.is_empty() && folder_subdirs.is_empty() {
                     let mid = area.center() - vec2(0., 32.);
                     glyph(ui, mid, if self.query.trim().is_empty() { '\u{e045}' } else { '\u{e154}' }, 28., pal.muted);
-                    let label = if !self.query.trim().is_empty() { "未找到匹配的导图" } else if self.page == Page::Removed { "没有已移除的导图" } else { "暂无收藏" };
+                    let label = if !self.query.trim().is_empty() { "未找到匹配的导图" } else if self.page == Page::Removed { "没有已移除的导图" } else if matches!(self.page, Page::Folder(_)) { "此文件夹暂无支持的导图" } else { "暂无收藏" };
                     ui.painter().text(mid + vec2(0., 33.), Align2::CENTER_CENTER, label, FontId::proportional(14.), pal.muted); return;
                 }
-                ScrollArea::vertical().id_salt(("library-grid", self.page)).show(ui, |ui| {
+                ScrollArea::vertical().id_salt(("library-grid", self.page.clone())).show(ui, |ui| {
                     let width = ui.available_width(); let gap = 27.; let cols = (((width + gap) / 180.).floor() as usize).max(1);
                     let cw = (width - gap * (cols - 1) as f32) / cols as f32; let ch = cw * 0.625;
                     for row in cards.chunks(cols) {
@@ -586,6 +772,10 @@ impl Library {
                     }
                 });
             });
+            if let Some(dir) = next_folder {
+                self.expanded_folders.insert(dir.clone());
+                self.navigate(Page::Folder(dir));
+            }
         });
         choice
     }
@@ -622,6 +812,32 @@ fn paint_walk(p:&Painter,r:Rect) {
     static SHEET:std::sync::OnceLock<serde_json::Value>=std::sync::OnceLock::new();
     let sheet=SHEET.get_or_init(||crate::document::Document::demo().sheets.remove(0));
     crate::canvas::paint_example_preview(p,r.shrink(4.),sheet);
+}
+
+fn scan_folder(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut subdirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            subdirs.push(p);
+        } else if p.is_file() {
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+            if matches!(ext.as_str(), "xmind" | "mindcraft" | "md" | "markdown" | "opml" | "mm") {
+                files.push(p);
+            }
+        }
+    }
+    subdirs.sort_by_cached_key(|p| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase());
+    files.sort_by_cached_key(|p| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase());
+    (subdirs, files)
 }
 
 fn read_thumbnail(path:&Path)->Option<ColorImage> {
@@ -782,5 +998,32 @@ mod tests {
         });
         assert_eq!(emitted, None);
         assert_eq!(lib.batch_selected.len(), 2);
+    }
+
+    #[test]
+    fn mounted_folder_scans_multilevel_tree_and_persists() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("mindcraft-folder-test-{}-{nonce}", std::process::id()));
+        let sub = root.join("项目A").join("子目录");
+        fs::create_dir_all(&sub).unwrap();
+        let f1 = root.join("root.xmind");
+        let f2 = sub.join("notes.md");
+        fs::write(&f1, b"x").unwrap();
+        fs::write(&f2, b"# Test").unwrap();
+        fs::write(root.join("ignore.txt"), b"nope").unwrap();
+
+        let store = Some(root.join("library.json"));
+        let mut lib = Library::load(store.clone());
+        lib.add_folder(root.clone());
+        let (subdirs, files) = scan_folder(&root.canonicalize().unwrap());
+        assert_eq!(subdirs.len(), 1);
+        assert_eq!(files.len(), 1);
+        assert_eq!(lib.cards().len(), 1);
+
+        lib.navigate(Page::Folder(sub.canonicalize().unwrap()));
+        assert_eq!(lib.cards().len(), 1);
+
+        let reopened = Library::load(store);
+        assert_eq!(reopened.mounted_folders.len(), 1);
     }
 }

@@ -148,6 +148,12 @@ impl Workspace {
                 self.settings_modal.open = true;
                 return;
             }
+            Choice::AddFolder => {
+                if let Some(dir) = rfd::FileDialog::new().set_title("添加本地文件夹").pick_folder() {
+                    self.library.add_folder(dir);
+                }
+                return;
+            }
             Choice::BatchExport { paths, format, expand_folded } => {
                 let Some(dest_dir) = rfd::FileDialog::new().set_title("选择批量导出文件夹").pick_folder() else {
                     return;
