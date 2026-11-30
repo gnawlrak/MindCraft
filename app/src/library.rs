@@ -124,6 +124,12 @@ fn store_path() -> Option<PathBuf> {
 
 impl Default for Library { fn default() -> Self { Self::load(store_path()) } }
 
+/// macOS keeps the brand clear of the traffic lights; every other platform starts higher.
+/// The sidebar rows below it shift with this value, so tests derive their row centres from here.
+fn brand_offset() -> f32 {
+    if cfg!(target_os = "macos") { 50. } else { 14. }
+}
+
 impl Library {
     fn load(store: Option<PathBuf>) -> Self {
         let saved = store.as_ref().and_then(|p| fs::File::open(p).ok()).and_then(|f| {
@@ -345,7 +351,7 @@ impl Library {
         let footer = side.bottom() - 44.;
         let resume = footer - 36.;
 
-        let brand_top = if cfg!(target_os = "macos") { 50. } else { 14. };
+        let brand_top = brand_offset();
         let brand_rect = Rect::from_min_size(pos2(left + 6., side.top() + brand_top), vec2(26., 26.));
         ui.painter().rect_filled(brand_rect, 7., pal.accent);
         crate::interface::paint_centered(
@@ -872,6 +878,9 @@ mod tests {
             time.set(time.get()+1./60.);
             let mut out=None;let _=ctx.run(RawInput{time:Some(time.get()),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1000.,750.))),events,..Default::default()},|c|{out=lib.show(c,true)});out
         };
+        // Sidebar rows hang off the brand offset, which is 36pt lower on macOS; keep the clicks
+        // relative to it so the same sequence works on macOS, Linux and Windows.
+        let dy = brand_offset() - 50.;
         let click_at=|p:Pos2, lib:&mut Library| {
             frame(vec![Event::PointerMoved(p)],lib);
             frame(vec![Event::PointerButton{pos:p,button:PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}],lib);
@@ -882,18 +891,18 @@ mod tests {
         assert_eq!(frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Modifiers::NONE}],&mut lib),Some(Choice::Demo));
         frame(vec![Event::Key{key:Key::Enter,physical_key:None,pressed:false,repeat:false,modifiers:Modifiers::NONE}],&mut lib);
         assert_eq!(click_at(pos2(930.,26.),&mut lib),Some(Choice::New));
-        assert_eq!(click_at(pos2(90.,146.),&mut lib),Some(Choice::Open));
+        assert_eq!(click_at(pos2(90.,146.+dy),&mut lib),Some(Choice::Open));
         assert_eq!(click_at(pos2(90.,686.),&mut lib),Some(Choice::Resume));
-        assert_eq!(click_at(pos2(90.,278.),&mut lib),None);assert_eq!(lib.page,Page::Stars);
+        assert_eq!(click_at(pos2(90.,278.+dy),&mut lib),None);assert_eq!(lib.page,Page::Stars);
         assert_eq!(click_at(pos2(323.,120.),&mut lib),None);
-        click_at(pos2(90.,314.),&mut lib);assert_eq!(lib.page,Page::Examples);
+        click_at(pos2(90.,314.+dy),&mut lib);assert_eq!(lib.page,Page::Examples);
         time.set(time.get()+1.);
         assert_eq!(click_at(pos2(323.,120.),&mut lib),None);assert_eq!(lib.selected,Some(Choice::Demo));
         assert_eq!(click_at(pos2(323.,120.),&mut lib),Some(Choice::Demo));
-        click_at(pos2(90.,194.),&mut lib);assert!(!lib.expanded);
-        click_at(pos2(90.,194.),&mut lib);assert!(lib.expanded);
-        click_at(pos2(90.,230.),&mut lib);assert_eq!(lib.page,Page::All);
-        click_at(pos2(90.,110.),&mut lib);click_at(pos2(860.,26.),&mut lib);assert!(lib.searching);
+        click_at(pos2(90.,194.+dy),&mut lib);assert!(!lib.expanded);
+        click_at(pos2(90.,194.+dy),&mut lib);assert!(lib.expanded);
+        click_at(pos2(90.,230.+dy),&mut lib);assert_eq!(lib.page,Page::All);
+        click_at(pos2(90.,110.+dy),&mut lib);click_at(pos2(860.,26.),&mut lib);assert!(lib.searching);
         frame(vec![Event::Text("城市".into())],&mut lib);assert_eq!(lib.query,"城市");
     }
 
