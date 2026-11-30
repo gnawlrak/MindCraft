@@ -635,6 +635,70 @@ mod tests {
         assert!(e.zen_started.is_none());
         assert!(!e.gantt);
     }
+
+    #[test]
+    fn freeform_mode_snapshots_positions_guards_xmind_and_restores_tree() {
+        let mut e = Editor::new(None, None);
+        assert!(!e.is_freeform());
+        assert_eq!(e.save_extension(), "xmind");
+
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+
+        let child_id = text(&kids(e.root(), "attached")[0], "id").to_owned();
+        let root_id_str = root_id(e.sheet());
+        let child_count_before = kids(e.root(), "attached").len();
+
+        e.set_freeform_mode(&ctx, true);
+        assert!(e.is_freeform());
+        assert!(e.doc_has_freeform());
+        assert_eq!(e.save_extension(), "mindcraft");
+        assert!(e.root()["position"]["x"].is_number());
+        assert!(kids(e.root(), "attached")[0]["position"]["x"].is_number());
+
+        // Freeform mode allows moving root and attached topics freely.
+        e.apply(Action::Move(root_id_str.clone(), 42.0, -18.0));
+        assert_eq!(e.root()["position"], json!({ "x": 42.0, "y": -18.0 }));
+        e.apply(Action::Move(child_id.clone(), 210.0, 95.0));
+        assert_eq!(kids(e.root(), "attached")[0]["position"], json!({ "x": 210.0, "y": 95.0 }));
+
+        // Reverting back to tree mode strips attached positions without losing nodes.
+        e.set_freeform_mode(&ctx, false);
+        assert!(!e.is_freeform());
+        assert_eq!(e.save_extension(), "xmind");
+        assert!(e.root().get("position").is_none());
+        assert!(kids(e.root(), "attached")[0].get("position").is_none());
+        assert_eq!(kids(e.root(), "attached").len(), child_count_before);
+    }
+
+    #[test]
+    fn enhanced_relationship_styles_flip_and_reset_undo_cleanly() {
+        let mut e = Editor::new(None, None);
+        let a = text(&kids(e.root(), "attached")[0], "id").to_owned();
+        let b = text(&kids(e.root(), "attached")[1], "id").to_owned();
+        e.doc.sheets[0]["relationships"] = json!([{
+            "id": "rel-m2",
+            "end1Id": a,
+            "end2Id": b,
+            "controlPoints": { "0": {"x": 20.0, "y": -10.0}, "1": {"x": -15.0, "y": 15.0} }
+        }]);
+
+        e.apply(Action::StyleRelation("rel-m2".into(), "line-class".into(), "elbow".into()));
+        e.apply(Action::StyleRelation("rel-m2".into(), "arrow-begin-class".into(), "diamond".into()));
+        assert_eq!(e.sheet()["relationships"][0]["style"]["properties"]["line-class"], "elbow");
+        assert_eq!(e.sheet()["relationships"][0]["style"]["properties"]["arrow-begin-class"], "diamond");
+
+        e.apply(Action::FlipRelation("rel-m2".into()));
+        assert_eq!(e.sheet()["relationships"][0]["end1Id"], b);
+        assert_eq!(e.sheet()["relationships"][0]["end2Id"], a);
+
+        e.apply(Action::ResetRelationControl("rel-m2".into()));
+        assert!(e.sheet()["relationships"][0].get("controlPoints").is_none());
+
+        e.history(true);
+        assert!(e.sheet()["relationships"][0].get("controlPoints").is_some());
+    }
 }
 type Path = Vec<(&'static str, usize)>;
 const GROUPS: [&str; 4] = ["attached", "detached", "summary", "callout"];
@@ -785,7 +849,13 @@ pub struct Editor {
     pub date_format: crate::settings::DateFormat,
     pub default_task_days: u64,
     pub export_transparent_bg: bool,
+    pub export_expand_folded: bool,
     pub save_thumbnail: bool,
+    pub freeform_warn_open: bool,
+    pub notes_preview: bool,
+    pub md_sync: Option<crate::md_sync::MarkdownSource>,
+    pub md_conflict: Option<(String, Option<std::time::SystemTime>, u64)>,
+    last_md_poll: std::time::Instant,
     pub just_saved: Option<PathBuf>,
     pub(crate) last_message: String,
     pub(crate) message_at: Option<std::time::Instant>,
@@ -842,7 +912,13 @@ impl Editor {
             date_format: crate::settings::DateFormat::Iso,
             default_task_days: 1,
             export_transparent_bg: false,
+            export_expand_folded: true,
             save_thumbnail: true,
+            freeform_warn_open: false,
+            notes_preview: false,
+            md_sync: None,
+            md_conflict: None,
+            last_md_poll: std::time::Instant::now(),
             just_saved: None,
             last_message: String::new(),
             message_at: None,
@@ -852,6 +928,68 @@ impl Editor {
             e.load(p);
         }
         e
+    }
+    pub fn is_freeform(&self) -> bool {
+        self.sheet()["mindcraftFreeform"] == true
+    }
+    pub fn doc_has_freeform(&self) -> bool {
+        self.doc.sheets.iter().any(|s| s["mindcraftFreeform"] == true)
+    }
+    pub fn save_extension(&self) -> &'static str {
+        if self.doc_has_freeform() { "mindcraft" } else { "xmind" }
+    }
+    pub fn set_freeform_mode(&mut self, ctx: &egui::Context, enable: bool) {
+        self.mark();
+        if enable {
+            let centers = self.canvas.topic_centers(ctx, self.sheet());
+            fn apply_positions(node: &mut Value, centers: &std::collections::HashMap<String, (f32, f32)>) {
+                if let Some(id) = node["id"].as_str() {
+                    if let Some(&(x, y)) = centers.get(id) {
+                        node["position"] = json!({ "x": x, "y": y });
+                    }
+                }
+                if let Some(children) = node.get_mut("children").and_then(Value::as_object_mut) {
+                    for group in ["attached", "detached", "summary", "callout"] {
+                        if let Some(arr) = children.get_mut(group).and_then(Value::as_array_mut) {
+                            for child in arr {
+                                apply_positions(child, centers);
+                            }
+                        }
+                    }
+                }
+            }
+            apply_positions(&mut self.doc.sheets[self.index]["rootTopic"], &centers);
+            self.doc.sheets[self.index]["mindcraftFreeform"] = json!(true);
+            self.message = "已进入自由模式（默认保存为 .mindcraft，无法导出 .xmind）".into();
+        } else {
+            if let Some(obj) = self.doc.sheets[self.index].as_object_mut() {
+                obj.remove("mindcraftFreeform");
+            }
+            fn strip_attached_positions(node: &mut Value, is_attached: bool) {
+                if is_attached {
+                    if let Some(obj) = node.as_object_mut() {
+                        obj.remove("position");
+                    }
+                }
+                if let Some(children) = node.get_mut("children").and_then(Value::as_object_mut) {
+                    if let Some(arr) = children.get_mut("attached").and_then(Value::as_array_mut) {
+                        for child in arr {
+                            strip_attached_positions(child, true);
+                        }
+                    }
+                    for group in ["detached", "summary", "callout"] {
+                        if let Some(arr) = children.get_mut(group).and_then(Value::as_array_mut) {
+                            for child in arr {
+                                strip_attached_positions(child, false);
+                            }
+                        }
+                    }
+                }
+            }
+            strip_attached_positions(&mut self.doc.sheets[self.index]["rootTopic"], true);
+            self.message = "已恢复树形自动排版".into();
+        }
+        self.canvas.fit();
     }
     pub fn sheet(&self) -> &Value {
         &self.doc.sheets[self.index]
@@ -1292,9 +1430,10 @@ impl Editor {
             Action::Delete(id) => self.delete_selection(vec![id]),
             Action::DeleteMany(ids) => self.delete_selection(ids),
             Action::Move(id, x, y) => {
+                let freeform = self.is_freeform();
                 if let Some(p) = self.path_to(&id) {
                     let pos = json!({"x":x,"y":y});
-                    if p.last().is_some_and(|s|matches!(s.0,"detached"|"attached"))
+                    if (freeform || p.last().is_some_and(|s|matches!(s.0,"detached"|"attached")))
                         && x.is_finite()
                         && y.is_finite()
                         && at(self.root(), &p)["position"] != pos
@@ -1537,6 +1676,30 @@ impl Editor {
                         "0": {"x": c0[0], "y": c0[1]},
                         "1": {"x": c1[0], "y": c1[1]}
                     });
+                }
+            }
+            Action::StyleRelation(rid, key, val) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    self.doc.sheets[self.index]["relationships"][idx]["style"]["properties"][key] = json!(val);
+                }
+            }
+            Action::FlipRelation(rid) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    let rel = &mut self.doc.sheets[self.index]["relationships"][idx];
+                    let e1 = rel["end1Id"].clone();
+                    let e2 = rel["end2Id"].clone();
+                    rel["end1Id"] = e2;
+                    rel["end2Id"] = e1;
+                }
+            }
+            Action::ResetRelationControl(rid) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    if let Some(obj) = self.doc.sheets[self.index]["relationships"][idx].as_object_mut() {
+                        obj.remove("controlPoints");
+                    }
                 }
             }
         }
@@ -2029,16 +2192,43 @@ impl Editor {
         self.redo.clear();
         self.panel = Panel::None;
         self.left = LeftPanel::Closed;
+        self.md_sync = None;
+        self.md_conflict = None;
         self.message.clear();
         self.activate_sheet(0);
     }
     pub fn load(&mut self, p: PathBuf) {
         let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
         let fallback = p.file_stem().and_then(|s| s.to_str()).unwrap_or("导入导图");
+        if matches!(ext.as_str(), "md" | "markdown") {
+            match std::fs::read_to_string(&p) {
+                Ok(text) => {
+                    let (doc, frontmatter) = crate::md_sync::parse_markdown_file(&text, fallback);
+                    if doc.sheets.is_empty() {
+                        self.message = "文件没有画布".into();
+                        return;
+                    }
+                    if self.confirm() {
+                        let mtime = crate::md_sync::file_mtime(&p);
+                        let hash = crate::md_sync::content_hash(&text);
+                        self.reset(doc, Some(p.clone()));
+                        self.imported = false;
+                        self.dirty = false;
+                        self.md_sync = Some(crate::md_sync::MarkdownSource {
+                            path: p,
+                            frontmatter,
+                            last_mtime: mtime,
+                            last_hash: hash,
+                        });
+                        self.last_md_poll = std::time::Instant::now();
+                        self.message = "已以 Markdown 双向同步模式打开".into();
+                    }
+                }
+                Err(e) => self.message = format!("打开失败：{}: {e}", p.display()),
+            }
+            return;
+        }
         let loaded = match ext.as_str() {
-            "md" | "markdown" => std::fs::read_to_string(&p)
-                .map(|s| crate::import::import_markdown(&s, fallback))
-                .map_err(|e| format!("{}: {e}", p.display())),
             "opml" => std::fs::read_to_string(&p)
                 .map_err(|e| format!("{}: {e}", p.display()))
                 .and_then(|s| crate::import::import_opml(&s, fallback)),
@@ -2047,7 +2237,7 @@ impl Editor {
                 .and_then(|s| crate::import::import_freemind(&s, fallback)),
             _ => Document::open(&p),
         };
-        let is_xmind = matches!(ext.as_str(), "" | "xmind");
+        let is_xmind = matches!(ext.as_str(), "" | "xmind" | "mindcraft");
         match loaded {
             Ok(doc) if !doc.sheets.is_empty() => {
                 if self.confirm() {
@@ -2059,9 +2249,51 @@ impl Editor {
             Err(e) => self.message = format!("打开失败：{e}"),
         }
     }
+    pub fn poll_markdown_sync(&mut self) {
+        if self.md_sync.is_none() || self.md_conflict.is_some() || self.last_md_poll.elapsed().as_secs_f32() < 1.0 {
+            return;
+        }
+        self.last_md_poll = std::time::Instant::now();
+        let Some(src) = self.md_sync.as_ref() else { return; };
+        let Some((text, mtime, hash)) = crate::md_sync::poll_external_change(src) else { return; };
+        if self.dirty {
+            self.md_conflict = Some((text, mtime, hash));
+            self.message = "检测到外部 Markdown 修改，请选择同步方式".into();
+        } else {
+            self.apply_external_markdown(text, mtime, hash);
+            self.message = "检测到外部修改，已自动刷新 Markdown".into();
+        }
+    }
+    pub fn apply_external_markdown(&mut self, text: String, mtime: Option<std::time::SystemTime>, hash: u64) {
+        let Some(fallback) = self.md_sync.as_ref().map(|s| {
+            s.path.file_stem().and_then(|n| n.to_str()).unwrap_or("Markdown").to_owned()
+        }) else { return; };
+        let (doc, fm) = crate::md_sync::parse_markdown_file(&text, &fallback);
+        if doc.sheets.is_empty() {
+            return;
+        }
+        let prev_sel = self.selected.clone();
+        self.doc = doc;
+        self.index = 0;
+        self.dirty = false;
+        self.edit = None;
+        self.undo.clear();
+        self.redo.clear();
+        if self.path_to(&prev_sel).is_some() {
+            self.selected = prev_sel;
+        } else {
+            self.selected = root_id(&self.doc.sheets[0]);
+        }
+        self.selection = vec![self.selected.clone()];
+        if let Some(src) = self.md_sync.as_mut() {
+            src.frontmatter = fm;
+            src.last_mtime = mtime;
+            src.last_hash = hash;
+        }
+    }
     pub fn open(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("支持的导图", &["xmind", "md", "opml", "mm"])
+            .add_filter("支持的导图", &["xmind", "mindcraft", "md", "opml", "mm"])
             .pick_file()
         {
             self.load(p)
@@ -2084,19 +2316,56 @@ impl Editor {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| text(self.root(), "title"));
         let title = if title.is_empty() { "MindCraft" } else { title };
+        let save_ext = if ext == "pdf-all" { "pdf" } else { ext };
         let Some(dest) = rfd::FileDialog::new()
-            .add_filter(ext.to_ascii_uppercase(), &[ext])
-            .set_file_name(format!("{title}.{ext}"))
+            .add_filter(save_ext.to_ascii_uppercase(), &[save_ext])
+            .set_file_name(format!("{title}.{save_ext}"))
             .save_file()
         else {
             return;
         };
+        if ext == "md" {
+            let stem = dest
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("MindCraft");
+            let asset_dir_name = format!("{stem}_assets");
+            let (md, assets) = crate::export::to_markdown_with_assets(&self.doc, Some(self.index), &asset_dir_name);
+            let mut res = std::fs::write(&dest, md.into_bytes()).map_err(|e| e.to_string());
+            if res.is_ok() && !assets.is_empty() {
+                if let Some(parent) = dest.parent() {
+                    let asset_dir = parent.join(&asset_dir_name);
+                    res = std::fs::create_dir_all(&asset_dir).map_err(|e| e.to_string());
+                    if res.is_ok() {
+                        for (fname, bytes) in &assets {
+                            if let Err(e) = std::fs::write(asset_dir.join(fname), bytes) {
+                                res = Err(e.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            match res {
+                Ok(()) => {
+                    let fname = dest.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    self.message = if assets.is_empty() {
+                        format!("已导出 {fname}")
+                    } else {
+                        format!("已导出 {fname}（含 {} 张图片）", assets.len())
+                    };
+                }
+                Err(e) => self.message = format!("导出失败：{e}"),
+            }
+            return;
+        }
         let result: Result<Vec<u8>, String> = match ext {
-            "md" => Ok(crate::export::to_markdown(&self.doc, Some(self.index)).into_bytes()),
             "opml" => Ok(crate::export::to_opml(&self.doc).into_bytes()),
-            "svg" => Ok(crate::export::to_svg(ctx, self.sheet(), self.canvas.layout, self.canvas.palette).into_bytes()),
-            "png" => crate::export::to_png_with_bg(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_scale, self.export_transparent_bg),
-            "pdf" => crate::export::to_pdf(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette),
+            "svg" => Ok(crate::export::to_svg_ex(ctx, self.sheet(), self.canvas.layout, self.canvas.palette, self.export_expand_folded).into_bytes()),
+            "png" => crate::export::to_png_ex(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_scale, self.export_transparent_bg, self.export_expand_folded),
+            "pdf" => crate::export::to_pdf_ex(ctx, self.sheet(), &self.doc, self.canvas.layout, self.canvas.palette, self.export_expand_folded),
+            "pdf-all" => crate::export::to_pdf_all_sheets(ctx, &self.doc, self.canvas.layout, self.canvas.palette, self.export_expand_folded),
             "docx" => crate::export::to_docx(&self.doc),
             "xlsx" => crate::export::to_xlsx(&self.doc),
             "pptx" => crate::export::to_pptx(&self.doc),
@@ -2133,7 +2402,28 @@ impl Editor {
         if let Some(s) = self.edit.take() {
             self.apply(Action::Commit(self.selected.clone(), s));
         }
-        let dest = if as_copy || self.path.is_none() || self.imported {
+        if !as_copy && !self.doc_has_freeform() {
+            if let Some(src) = self.md_sync.as_mut() {
+                match crate::md_sync::write_markdown_back(&self.doc, src) {
+                    Ok(imgs) => {
+                        self.dirty = false;
+                        self.just_saved = Some(src.path.clone());
+                        self.clear_autosave();
+                        self.message = if imgs == 0 {
+                            "已双向回写 Markdown".into()
+                        } else {
+                            format!("已双向回写 Markdown（含 {imgs} 张图片）")
+                        };
+                    }
+                    Err(e) => self.message = format!("回写失败：{e}"),
+                }
+                return;
+            }
+        }
+        let target_ext = self.save_extension();
+        let force_new_ext = self.doc_has_freeform()
+            && self.path.as_ref().is_some_and(|p| p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xmind")));
+        let dest = if as_copy || self.path.is_none() || self.imported || force_new_ext {
             let title = self
                 .path
                 .as_ref()
@@ -2141,9 +2431,10 @@ impl Editor {
                 .and_then(|s| s.to_str())
                 .unwrap_or(text(self.root(), "title"));
             let suffix = if self.imported { " 副本" } else { "" };
+            let filter_name = if target_ext == "mindcraft" { "MindCraft 自由导图" } else { "思维导图" };
             rfd::FileDialog::new()
-                .add_filter("思维导图", &["xmind"])
-                .set_file_name(format!("{title}{suffix}.xmind"))
+                .add_filter(filter_name, &[target_ext])
+                .set_file_name(format!("{title}{suffix}.{target_ext}"))
                 .save_file()
         } else {
             self.path.clone()

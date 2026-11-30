@@ -79,6 +79,9 @@ impl ChromePalette {
 fn icons() -> FontFamily {
     FontFamily::Name("lucide".into())
 }
+pub(crate) fn shortcut(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { other }
+}
 pub(crate) fn font_definitions() -> FontDefinitions {
     static FONTS: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
     FONTS
@@ -713,6 +716,19 @@ impl Editor {
                                 if menu_item(ui, Some('\u{e164}'), "公式 (LaTeX)…", None, true).clicked() { self.field("公式"); }
                                 if menu_item(ui, Some('\u{e132}'), "备注…", None, true).clicked() { self.field("备注"); }
                             });
+                            let freeform = self.is_freeform();
+                            let free_tip = if freeform {
+                                "自由模式已开启（点击恢复树形自动排版）"
+                            } else {
+                                "切换到自由模式（无法导出 .xmind，默认保存为 .mindcraft）"
+                            };
+                            if tool(ui, '\u{e126}', "", free_tip, freeform, true).clicked() {
+                                if freeform {
+                                    self.set_freeform_mode(ctx, false);
+                                } else {
+                                    self.freeform_warn_open = true;
+                                }
+                            }
                         });
                     });
                 }
@@ -723,7 +739,7 @@ impl Editor {
                 ui.scope_builder(UiBuilder::new().max_rect(right_rect), |ui| {
                     ui.spacing_mut().item_spacing = vec2(2., 0.);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if tool(ui, '\u{e157}', "", "偏好设置 (⌘,)", false, true).clicked() {
+                        if tool(ui, '\u{e157}', "", &format!("偏好设置 ({})", shortcut("⌘,", "Ctrl+,")), false, true).clicked() {
                             ctx.data_mut(|d| d.insert_temp(Id::new("open-settings"), true));
                         }
                         for (panel, glyph, name) in [(Panel::Format, '\u{e435}', "格式"), (Panel::Markers, '\u{e167}', "标记与贴纸")] {
@@ -735,13 +751,25 @@ impl Editor {
                             }
                         }
                         let export = tool(ui, '\u{e158}', "", "分享与导出", false, true);
-                        popup(ui, &export, false, 210., |ui| {
-                            if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() { self.save(true); }
+                        popup(ui, &export, false, 244., |ui| {
+                            if self.doc_has_freeform() {
+                                if menu_item(ui, Some('\u{e150}'), "另存为 .mindcraft…", None, true).clicked() { self.save(true); }
+                                menu_item(ui, Some('\u{e150}'), "另存为 .xmind（自由模式不可用）", None, false)
+                                    .on_disabled_hover_text("自由模式使用自由坐标，无法导出兼容 Xmind 的 .xmind 文件");
+                            } else if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() {
+                                self.save(true);
+                            }
+                            menu_sep(ui);
+                            if menu_check(ui, "导出时自动展开折叠", self.export_expand_folded).clicked() {
+                                self.export_expand_folded = !self.export_expand_folded;
+                                ctx.data_mut(|d| d.insert_temp(Id::new("toggle-export-expand-folded"), true));
+                            }
                             menu_sep(ui);
                             for (label, ext) in [
                                 ("导出 PNG 图片…", "png"),
                                 ("导出 SVG 矢量图…", "svg"),
                                 ("导出 PDF…", "pdf"),
+                                ("导出全部画布为 PDF…", "pdf-all"),
                                 ("导出 Markdown (.md)…", "md"),
                                 ("导出 Word (.docx)…", "docx"),
                                 ("导出 Excel (.xlsx)…", "xlsx"),
@@ -897,6 +925,13 @@ impl Editor {
                         let count = topic_count(&self.sheet()["rootTopic"]);
                         let count_label = format!("主题: {} / {}", self.selection.len(), count);
                         ui.label(RichText::new(count_label).size(11.5).color(p.muted));
+                        if self.is_freeform() {
+                            divider(ui, 10.);
+                            ui.label(RichText::new("自由模式 · .mindcraft").size(11.).color(p.acc));
+                        } else if self.md_sync.is_some() {
+                            divider(ui, 10.);
+                            ui.label(RichText::new("MD 双向同步").size(11.).color(p.acc));
+                        }
                     });
                 });
             });
@@ -970,8 +1005,38 @@ impl Editor {
                             });
                         }
                         Panel::Notes => {
-                            ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));
-                            if ui.button("完成").clicked() { self.apply_field(); }
+                            if self.field == "备注" {
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_label(!self.notes_preview, "编辑").clicked() {
+                                        self.notes_preview = false;
+                                    }
+                                    if ui.selectable_label(self.notes_preview, "Markdown 预览").clicked() {
+                                        self.notes_preview = true;
+                                    }
+                                });
+                                ui.add_space(4.);
+                                if self.notes_preview {
+                                    ScrollArea::vertical().id_salt("notes-md-preview").max_height(260.).show(ui, |ui| {
+                                        crate::rich_text::render_markdown_notes(ui, &self.draft, self.dark_mode);
+                                    });
+                                    ui.add_space(6.);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("返回编辑").clicked() { self.notes_preview = false; }
+                                        if ui.button("完成").clicked() { self.apply_field(); }
+                                    });
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        for (label, tok) in [("标题", "\n# 标题\n"), ("列表", "\n- "), ("代码", "\n```\n\n```\n"), ("高亮", "==重点==")] {
+                                            if ui.small_button(label).clicked() { self.draft.push_str(tok); }
+                                        }
+                                    });
+                                    ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(8));
+                                    if ui.button("完成").clicked() { self.apply_field(); }
+                                }
+                            } else {
+                                ui.add(TextEdit::multiline(&mut self.draft).desired_width(f32::INFINITY).desired_rows(5));
+                                if ui.button("完成").clicked() { self.apply_field(); }
+                            }
                         }
                         Panel::None => (),
                     }
@@ -999,6 +1064,7 @@ impl Editor {
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
             self.load(p);
         }
+        self.poll_markdown_sync();
         self.keys(ctx);
         let title = self
             .path
@@ -1138,6 +1204,60 @@ impl Editor {
         }
         self.maybe_autosave();
         self.finish_frame(ctx);
+        if let Some((ext_text, mtime, hash)) = self.md_conflict.clone() {
+            let p = ChromePalette::new(self.dark_mode);
+            egui::Window::new("Markdown 外部已修改")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, [0.0, 54.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label("检测到外部程序修改了当前同步的 Markdown 文件，且你当前有未保存的画布改动。");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("保留本地修改").clicked() {
+                            if let Some(src) = self.md_sync.as_mut() {
+                                src.last_mtime = mtime;
+                                src.last_hash = hash;
+                            }
+                            self.md_conflict = None;
+                        }
+                        if ui.add(egui::Button::new(RichText::new("加载外部版本").color(Color32::WHITE)).fill(p.acc)).clicked() {
+                            self.apply_external_markdown(ext_text, mtime, hash);
+                            self.md_conflict = None;
+                            self.message = "已加载外部 Markdown 版本".into();
+                        }
+                    });
+                });
+        }
+        if self.freeform_warn_open {
+            let p = ChromePalette::new(self.dark_mode);
+            egui::Window::new("切换到自由模式？")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label("自由模式下所有主题均可自由拖拽定位，不再受树形结构约束。");
+                    ui.add_space(6.0);
+                    ui.colored_label(
+                        p.acc,
+                        "注意：自由模式下无法保存或导出兼容 Xmind 的 .xmind 文件，将默认保存为自有 .mindcraft 格式（仍可导出 PDF / PNG / SVG / Markdown）。",
+                    );
+                    ui.add_space(4.0);
+                    ui.label("你也可以随时再次点击「自由」恢复树形自动排版（不会丢失节点内容）。");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            self.freeform_warn_open = false;
+                        }
+                        if ui.add(egui::Button::new(RichText::new("确认进入自由模式").color(Color32::WHITE)).fill(p.acc)).clicked() {
+                            self.freeform_warn_open = false;
+                            self.set_freeform_mode(ctx, true);
+                        }
+                    });
+                });
+        }
     }
 }
 

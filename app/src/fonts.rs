@@ -5,6 +5,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub fn generation(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::new("mindcraft-font-gen")).unwrap_or(0))
+}
+
 #[derive(Clone, Debug)]
 pub struct FontEntry {
     pub label: String,
@@ -289,8 +293,29 @@ fn rebuild_fonts(ctx: &egui::Context, reg: &FontRegistry) {
             .insert(FontFamily::Name(family_name.clone().into()), chain);
     }
 
+    ctx.data_mut(|d| {
+        let next = d.get_temp::<u64>(egui::Id::new("mindcraft-font-gen")).unwrap_or(0) + 1;
+        d.insert_temp(egui::Id::new("mindcraft-font-gen"), next);
+    });
     ctx.set_fonts(defs);
     ctx.request_repaint();
+}
+
+pub fn font_data_for_family(family: &str) -> Option<Arc<FontData>> {
+    let entry = find_entry(family)?;
+    let mut reg = registry().lock().unwrap();
+    if let Some(data) = reg.loaded.get(&entry.family) {
+        return Some(data.clone());
+    }
+    if reg.failed.contains(&entry.family) {
+        return None;
+    }
+    let Some(data) = load_font_data(&entry.path) else {
+        reg.failed.insert(entry.family.clone());
+        return None;
+    };
+    reg.loaded.insert(entry.family.clone(), data.clone());
+    Some(data)
 }
 
 pub fn ensure_family(ctx: &egui::Context, family: &str) -> Option<FontFamily> {

@@ -54,3 +54,22 @@
 - `export.rs` learned the same tables (`12,6` long dash, `10,4,2,4` dash-dot, `bracket` polyline), so SVG export matches the canvas.
 - Suite is **144 passed**; the new guard test walks the inspector tables and fails when an option has no painter branch, which is the failure mode behind "点了没反应".
 - Evidence: `app/shots/branches/{01-branch-styles,03-endpoint-matrix,04-endpoint-zoom,05-bracket}.png` (reviewed).
+
+## 0.2.2 Release (published)
+- PR #6 (`feat/font-catalog`) merged to `main`, tagged `v0.2.2` (`https://github.com/gnawlrak/MindCraft/releases/tag/v0.2.2`), asset `MindCraft-0.2.2-macos-arm64.dmg` (7,512,098 B).
+- Included 30+ lazy-loaded fonts, 5 branch shapes / 7 arrow ends / 6 line patterns + bracket rail, and rewritten fullscreen pitch player.
+
+## M1 — Performance Layout Cache & Painless Export Suite (`feat/m1-perf-and-export`, latest)
+- **A1 Layout Cache (`canvas.rs`, `navigation.rs`, `fonts.rs`)**: Made `Map` / `Node` / `Summary` / `Boundary` / `TopicImage` owned (no `'a` lifetime) with `id_index` + precomputed `boundaries`; cached `Map` on `Canvas::layout_cache` keyed by `(hash_value(sheet), layout, palette, dark_paper, fonts::generation(ctx), pixels_per_point)` with drag-preview `saved_rects` restore; reused cache in `navigation.rs`.
+- **A2.1 Auto-Expand Folded (`settings.rs`, `editor.rs`, `workspace.rs`, `interface.rs`, `export.rs`)**: Added `export_expand_folded` (`"exportExpandFolded"`, default `true`) in Settings and export popup, plus `expand_folded_sheet`.
+- **A2.2 True Multi-Page Vector PDF (`pdf_export.rs`, `export.rs`, `document.rs`, `canvas.rs`)**: Added `ttf-parser 0.25` + `flate2 1` (`rust_backend`, already in `Cargo.lock`). Renders Flate-compressed PDF 1.4 pages with outlined Latin/CJK glyphs, `/ExtGState` alpha, vector boundaries/edges/endpoints, topic shapes, and `/XObject` embedded images; added `导出全部画布为 PDF…` (`pdf-all`).
+- **A2.3 Markdown Image Extraction (`export.rs`, `editor.rs`)**: `to_markdown_with_assets` extracts `xap:resources/...` images into `<stem>_assets/` and emits `![title](<stem>_assets/img_N.ext)`.
+- **A2.4 Home Batch Export (`library.rs`, `workspace.rs`, `export.rs`)**: Added `批量导出` mode in `Library` (`PDF` / `PNG` / `SVG` / `MD` to chosen folder via `batch_export_files`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **152 passed, 0 failed**; `cargo check --release` exit 0.
+
+## Agreed M1–M4 Roadmap (All Completed on `feat/m1-perf-and-export`)
+- **M1 (`feat(m1)`)**: A1 Layout Cache (`canvas.rs`, `navigation.rs`, `fonts.rs`) + A2 Painless Export Suite (`pdf_export.rs` multi-page vector PDF, `export_expand_folded`, `to_markdown_with_assets`, Home `batch_mode`).
+- **M2 (`feat(m2)`)**: C4 Freeform Mode toggle with explicit warning (refuses `.xmind`, defaults to `.mindcraft`, reversible to Tree mode) + B2 Enhanced relationship routing (`curve`/`straight`/`elbow`, patterns, dual arrows, flip/reset).
+- **M3 (`feat(m3)`)**: A3 Local multi-level folder library (`mounted_folders`, tree sidebar, breadcrumbs) + A4 Bidirectional real-time `.md` editing (`md_sync.rs`, frontmatter preservation, 1s external polling + conflict dialog).
+- **M4 (`feat(m4)`)**: B1 Topic inline rich text (`rich_text.rs`) & Markdown notes preview (`Panel::Notes`) + B3 Windows/Linux desktop parity & cross-platform CI/Release workflows (`.github/workflows/{ci,release}.yml`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **158 passed, 0 failed**; `cargo check --release` exit 0.

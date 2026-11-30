@@ -10,7 +10,7 @@ jobs:
   test-and-build:
     strategy:
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -22,7 +22,7 @@ jobs:
         with:
           workspaces: app
       - name: Install Linux dependencies
-        if: runner.os == 'Ubuntu'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev libssl-dev

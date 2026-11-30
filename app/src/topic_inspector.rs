@@ -948,6 +948,22 @@ impl Editor {
                     }
                 }
             });
+            ui.add_space(4.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("行内").size(11.5).weak());
+                for (label, snippet) in [
+                    ("高亮", " ==高亮=="),
+                    ("加粗", " **加粗**"),
+                    ("代码", " `代码`"),
+                    ("红字", " {#D9464E|红字}"),
+                ] {
+                    if ui.small_button(label).clicked() {
+                        self.mark();
+                        let cur = super::text(self.node(), "title").to_owned();
+                        self.current_mut()["title"] = json!(format!("{cur}{snippet}"));
+                    }
+                }
+            });
         }
         rule(ui);
         let is_root = self.selected == super::root_id(self.sheet());

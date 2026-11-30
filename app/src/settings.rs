@@ -162,6 +162,7 @@ pub struct AppSettings {
     pub default_task_days: u64,
     pub export_scale: f32,
     pub export_transparent_bg: bool,
+    pub export_expand_folded: bool,
     pub save_thumbnail: bool,
 }
 
@@ -183,6 +184,7 @@ impl Default for AppSettings {
             default_task_days: 1,
             export_scale: 2.0,
             export_transparent_bg: false,
+            export_expand_folded: true,
             save_thumbnail: true,
         }
     }
@@ -251,6 +253,9 @@ impl AppSettings {
         if let Some(v) = cfg["exportTransparentBg"].as_bool() {
             s.export_transparent_bg = v;
         }
+        if let Some(v) = cfg["exportExpandFolded"].as_bool() {
+            s.export_expand_folded = v;
+        }
         if let Some(v) = cfg["saveThumbnail"].as_bool() {
             s.save_thumbnail = v;
         }
@@ -274,6 +279,7 @@ impl AppSettings {
             "defaultTaskDays": self.default_task_days,
             "exportScale": self.export_scale,
             "exportTransparentBg": self.export_transparent_bg,
+            "exportExpandFolded": self.export_expand_folded,
             "saveThumbnail": self.save_thumbnail,
         })
     }
@@ -740,6 +746,17 @@ impl SettingsModal {
                                             group_sep(ui, dark);
                                             if row_toggle(
                                                 ui,
+                                                "导出时自动展开折叠分支",
+                                                Some("导出 PNG、SVG、PDF 时自动展开已收起的主题"),
+                                                &mut settings.export_expand_folded,
+                                                true,
+                                                dark,
+                                            ) {
+                                                changed = true;
+                                            }
+                                            group_sep(ui, dark);
+                                            if row_toggle(
+                                                ui,
                                                 "保存时自动生成缩略图",
                                                 Some("写入 .xmind 文件供资料库与访达预览"),
                                                 &mut settings.save_thumbnail,
@@ -1032,6 +1049,7 @@ mod tests {
         assert!(migrated.show_quick_add);
         assert!(!migrated.edit_new_topic);
         assert!(migrated.save_thumbnail);
+        assert!(migrated.export_expand_folded);
 
         let custom = AppSettings {
             theme: ThemeMode::Dark,
@@ -1049,6 +1067,7 @@ mod tests {
             default_task_days: 5,
             export_scale: 3.0,
             export_transparent_bg: true,
+            export_expand_folded: false,
             save_thumbnail: false,
         };
         let wrapped = json!({ "settings": custom.to_json() });

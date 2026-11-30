@@ -71,6 +71,7 @@ impl Workspace {
             tab.auto_save_secs = s.auto_save_secs;
             tab.export_scale = s.export_scale;
             tab.export_transparent_bg = s.export_transparent_bg;
+            tab.export_expand_folded = s.export_expand_folded;
             tab.save_thumbnail = s.save_thumbnail;
             tab.default_layout = s.default_layout;
             tab.default_palette = s.default_palette;
@@ -110,7 +111,7 @@ impl Workspace {
         }
     }
 
-    fn dispatch(&mut self, choice: Choice) {
+    fn dispatch(&mut self, ctx: &egui::Context, choice: Choice) {
         let p = match choice {
             Choice::New => {
                 if !self.editor_mut().confirm() { return; }
@@ -147,9 +148,34 @@ impl Workspace {
                 self.settings_modal.open = true;
                 return;
             }
+            Choice::AddFolder => {
+                if let Some(dir) = rfd::FileDialog::new().set_title("添加本地文件夹").pick_folder() {
+                    self.library.add_folder(dir);
+                }
+                return;
+            }
+            Choice::BatchExport { paths, format, expand_folded } => {
+                let Some(dest_dir) = rfd::FileDialog::new().set_title("选择批量导出文件夹").pick_folder() else {
+                    return;
+                };
+                let opts = crate::export::ExportOptions {
+                    expand_folded,
+                    scale: self.library.settings.export_scale,
+                    transparent_bg: self.library.settings.export_transparent_bg,
+                };
+                let report = crate::export::batch_export_files(ctx, &paths, &dest_dir, format, &opts);
+                self.library.status_notice = Some(if report.failed.is_empty() {
+                    format!("批量导出完成：已导出 {} 个文件到 {}", report.succeeded, dest_dir.display())
+                } else {
+                    format!("批量导出完成：成功 {} 个，失败 {} 个", report.succeeded, report.failed.len())
+                });
+                self.library.batch_mode = false;
+                self.library.batch_selected.clear();
+                return;
+            }
             Choice::Open => {
                 let Some(p) = rfd::FileDialog::new()
-                    .add_filter("支持的导图", &["xmind", "md", "markdown", "opml", "mm"])
+                    .add_filter("支持的导图", &["xmind", "mindcraft", "md", "markdown", "opml", "mm"])
                     .pick_file()
                 else {
                     return;
@@ -258,10 +284,14 @@ impl App for Workspace {
             crate::macos_window::sync_dev_dock_icon();
         }
         for path in crate::macos_window::take_pending_open_files() {
-            self.dispatch(Choice::Path(path));
+            self.dispatch(ctx, Choice::Path(path));
         }
         let dark = crate::settings::resolve_dark(self.library.settings.theme, ctx);
         crate::interface::apply_theme(ctx, dark);
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("toggle-export-expand-folded"))).unwrap_or(false) {
+            self.library.settings.export_expand_folded = !self.library.settings.export_expand_folded;
+            self.library.persist();
+        }
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("theme-label"), self.library.settings.theme.label().to_owned()));
         self.sync_tab_settings(dark);
 
@@ -328,7 +358,7 @@ impl App for Workspace {
                 else { None }
             });
             if let Some(choice) = drop.map(Choice::Path).or(hotkey).or(action) {
-                self.dispatch(choice);
+                self.dispatch(ctx, choice);
             }
             self.editor_mut().finish_frame(ctx);
         } else {
