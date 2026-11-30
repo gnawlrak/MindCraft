@@ -4,6 +4,8 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-30
+
 ### Changed
 - The `分支` inspector now offers five line shapes (`曲线`, `直线`, `折角`, `圆角折角`, `方括号`), seven arrow ends (`无`, `三角`, `圆点`, `方块`, `菱形`, `竖杠`, `空心圆`) and six line patterns (`实线`, `虚线`, `长虚线`, `点线`, `点划线`, `无`) instead of 3/3/4.
 - The `字体` menu, `全局字体`, `中日韩字体` and `系统字体` pickers now list the catalog above instead of three hard-coded names, and a pick repaints the canvas in that face.
