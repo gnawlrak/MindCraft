@@ -1,6 +1,6 @@
 # Development Rules
 
-- **Test Command**: `cargo test --manifest-path "app/Cargo.toml"` (all 164 unit tests must pass without skipped assertions).
+- **Test Command**: `cargo test --manifest-path "app/Cargo.toml"` (all 168 unit tests must pass without skipped assertions).
 - **Release Check**: `cargo check --release --manifest-path "app/Cargo.toml"`.
 - **Packaging**: `app/package.zsh` builds the macOS `.app` bundle.
 - **UI & Theme Rules**:

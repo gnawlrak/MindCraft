@@ -29,3 +29,9 @@
 - 切换时由 `Editor::toggle_floating_flexible()`（`map_inspector.rs`）写入 `true` / 删除键值，并调用 `Editor::notice()` 记录 `(文案, Instant)`；`Editor::canvas_notice()` 在工具栏下方绘制珊瑚色描边的警告条（`注意` 标题 + 说明 + 关闭按钮），停留 9 秒——没有复用底部 3 秒 toast，因为这条开关改变的是主题能落在哪。
 - 验证：`cargo test --locked` **164 passed, 0 failed**（`interface::chrome_tests::the_flexible_floating_toggle_sits_in_the_toolbar_and_warns_when_flipped` 对删按钮、改标题、删后果描述三种变异均失败）；`cargo clippy --all-targets` 0 errors。
 - 证据：`app/shots/polish/toolbar-{off,on}.png`（关闭 / 开启态）、`app/shots/polish/toolbar-notice{,-on}.png`（警告条两种文案）。
+
+## 评审收尾（最新）
+- 用 `open-code-review` 审 `origin/main..HEAD`（`ocr_review.sh --from origin/main --to HEAD --effort medium`），在 `app/src/canvas.rs` 报出三条，逐条核对后**全部成立**：笔刷线宽单位（`stroke.width` 已乘过 `v.z`，笔刷又按地图单位乘一次 ⇒ 缩放时粗两次）、层叠避让只量主题自身而非整棵子树、手绘边框把 `border-line-pattern` 吃掉。
+- 三条都改掉，并且每条都有守卫测试：把修复还原就会失败（`tapered_branches_thicken_once_per_zoom_level` 经 `draw_edges` 在 z=1 与 z=2 量网格宽度、`settling_keeps_whole_subtrees_apart_not_just_the_topics`、`hand_drawn_borders_keep_their_line_pattern` 断言没有一笔绕完整个主题）。
+- `cargo test --locked` **168 passed, 0 failed**；clippy 0 error；100% 缩放的画面与上一轮逐像素相同，改动只在放大时可见。
+

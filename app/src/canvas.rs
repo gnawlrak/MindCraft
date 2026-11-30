@@ -438,8 +438,12 @@ impl Map {
                 continue;
             }
             let end = self.nodes[i].end.max(i + 1).min(self.nodes.len());
-            let settled = settle_rect(self.nodes[i].rect, &occupied, TOPIC_GAP);
-            let delta = settled.min - self.nodes[i].rect.min;
+            // Children travel with the topic, so it is the whole subtree that has to stay clear:
+            // checking only the topic let a wide child slide underneath a neighbour whose parent
+            // had already been pushed free.
+            let footprint = self.nodes[i..end].iter().fold(self.nodes[i].rect, |b, n| b.union(n.rect));
+            let settled = settle_rect(footprint, &occupied, TOPIC_GAP);
+            let delta = settled.min - footprint.min;
             if delta != Vec2::ZERO {
                 for node in &mut self.nodes[i..end] {
                     node.rect = node.rect.translate(delta);
@@ -1771,10 +1775,12 @@ fn draw_edges(p:&Painter,map:&Map,v:View) {
             } else {
                 [aw, aw + vec2(wdx * side, 0.), bw - vec2(wdx * side, 0.), bw]
             };
+            // `stroke.width` is already `v.z`-scaled for painting; the brushes place their own
+            // geometry through `v`, so they take the width the sheet asks for and multiply once.
             if tapered {
-                tapered_branch(p, &v, wctrl, stroke.color, stroke.width);
+                tapered_branch(p, &v, wctrl, stroke.color, n.line.width);
             } else {
-                for (path, ink_width, alpha) in sketch_passes(&v, wctrl, &n.id, stroke.width) {
+                for (path, ink_width, alpha) in sketch_passes(&v, wctrl, &n.id, n.line.width) {
                     p.add(egui::Shape::line(path, Stroke::new(ink_width, stroke.color.gamma_multiply(alpha))));
                 }
             }
@@ -1858,18 +1864,23 @@ fn sketch_branch(v:&View,ctrl:[Pos2;4],phase:f32,amp:f32,slide:f32) -> Vec<Pos2>
 
 // Three passes over the same curve, each a little off and a little thinner or fainter: a quick
 // pen stroke is never one clean line.
+// `width` is the sheet's line width in map units: the wobble rides through `v` with the rest of
+// the drawing, while the pen widths below are screen pixels and are scaled exactly once.
 fn sketch_passes(v:&View,ctrl:[Pos2;4],id:&str,width:f32) -> Vec<(Vec<Pos2>,f32,f32)> {
     let phase=sketch_phase(id);
+    let pen=width*v.z;
     let amp=(width*1.7).clamp(1.4,3.4);
     vec![
-        (sketch_branch(v,ctrl,phase,amp,-0.7*width),(width*0.55).max(0.6),0.55),
-        (sketch_branch(v,ctrl,phase+1.1,amp*0.8,0.15*width),width,1.0),
-        (sketch_branch(v,ctrl,phase+2.6,amp*1.15,0.75*width),(width*0.4).max(0.45),0.40),
+        (sketch_branch(v,ctrl,phase,amp,-0.7*width),(pen*0.55).max(0.6),0.55),
+        (sketch_branch(v,ctrl,phase+1.1,amp*0.8,0.15*width),pen.max(0.8),1.0),
+        (sketch_branch(v,ctrl,phase+2.6,amp*1.15,0.75*width),(pen*0.4).max(0.45),0.40),
     ]
 }
 
 // A tapered branch is a filled ribbon. epaint only fills convex outlines, so the band is emitted
 // as a triangle strip rather than one outline that would fold over its own bend.
+// `width` arrives in map units like `sketch_passes`; the ribbon is built in map units too, so
+// the only zoom factor applied is the one `v` adds.
 fn tapered_branch(p:&Painter,v:&View,ctrl:[Pos2;4],color:Color,width:f32) {
     let steps=48;
     // A tapered branch reads as a wedge only when the parent end is clearly fatter than the
@@ -2031,8 +2042,9 @@ fn topic_body(p:&Painter,n:&Node,r:Rect,radius:f32,z:f32) {
     if sketchy {
         let ink = border.width.max(1.2*z);
         let phase = sketch_phase(&n.id);
-        p.add(egui::Shape::line(sketch_outline(&path,z,phase),Stroke::new(ink,border.color)));
-        p.add(egui::Shape::line(sketch_outline(&path,z,phase+1.7),Stroke::new(ink*0.7,border.color.gamma_multiply(0.45))));
+        // The wobble must not swallow the line type: a dashed or dotted border stays dashed.
+        patterned_line(p,sketch_outline(&path,z,phase),Stroke::new(ink,border.color),&n.border_pattern,z);
+        patterned_line(p,sketch_outline(&path,z,phase+1.7),Stroke::new(ink*0.7,border.color.gamma_multiply(0.45)),&n.border_pattern,z);
     } else {
         patterned_line(p,path,border,&n.border_pattern,z);
     }
@@ -3230,6 +3242,97 @@ mod tests {
         assert!(widths[0] > widths[widths.len() / 2] && widths[widths.len() / 2] > *widths.last().unwrap(), "宽度要从父主题到子主题单调递减: {:?}", widths);
         assert!(widths[0] >= 3.0, "父端要明显比普通线粗");
         assert!(*widths.last().unwrap() < 1.5, "子端要细成一条线与主题相接");
+    }
+
+    // A floating topic drags its children with it, so a neighbour has to stay clear of the whole
+    // subtree; measuring only the parent let a wide child end up underneath the next topic.
+    #[test]
+    fn settling_keeps_whole_subtrees_apart_not_just_the_topics() {
+        let sheet = serde_json::json!({"class":"sheet","title":"t","rootTopic":{"id":"root","title":"Root","children":{
+            "attached":[{"id":"a","title":"A"}],
+            "detached":[
+                {"id":"f1","title":"浮动一","position":{"x":120.,"y":0.},"children":{"attached":[
+                    {"id":"f1a","title":"很多字的很宽的子主题"},{"id":"f1b","title":"另一半很宽的子主题"}]}},
+                {"id":"f2","title":"浮动二","position":{"x":124.,"y":2.},"children":{"attached":[
+                    {"id":"f2a","title":"同样很宽的子主题甲"},{"id":"f2b","title":"同样很宽的子主题乙"}]}}
+            ]}}});
+        let map = map_for(&sheet);
+        let subtree = |root: &str| -> Vec<Rect> {
+            let i = map.index_of(root).expect(root);
+            let end = map.nodes[i].end.max(i + 1).min(map.nodes.len());
+            map.nodes[i..end].iter().map(|n| n.rect).collect()
+        };
+        for left in subtree("f1") {
+            for right in subtree("f2") {
+                assert!(!left.intersects(right), "两个浮动主题的子树叠在一起了: {left:?} vs {right:?}");
+            }
+        }
+    }
+
+    fn tapered_sheet() -> Value {
+        serde_json::json!({"class":"sheet","title":"t","style":{"properties":{"line-tapered":"tapered"}},
+            "rootTopic":{"id":"root","title":"Root","children":{"attached":[
+                {"id":"a","title":"子主题"},{"id":"b","title":"另一个"}]}}})
+    }
+
+    // Measured through `draw_edges` so the width the sheet asks for is what the brushes receive.
+    fn painted_mesh_widths(map: &Map, z: f32) -> Vec<f32> {
+        let b = map.bounds();
+        let v = View { origin: pos2(120., 80.) - b.center().to_vec2() * z, z };
+        let shapes = painted_shapes(|p| draw_edges(p, map, v));
+        let mesh = shapes.iter().find_map(|s| if let egui::Shape::Mesh(m) = s { Some(m.clone()) } else { None }).expect("mesh");
+        (0..mesh.vertices.len() / 2).map(|i| (mesh.vertices[i * 2].pos - mesh.vertices[i * 2 + 1].pos).length()).collect()
+    }
+
+    // The ribbon is built in map units from the sheet's line width, so zooming in must thicken it
+    // once (screen width == map width * z), not twice.
+    #[test]
+    fn tapered_branches_thicken_once_per_zoom_level() {
+        let map = map_for(&tapered_sheet());
+        let one = painted_mesh_widths(&map, 1.);
+        let two = painted_mesh_widths(&map, 2.);
+        let ratio = two[0] / one[0];
+        assert!((ratio - 2.0).abs() < 0.05, "放大一倍，楔形只应该粗一倍: {ratio}");
+    }
+
+    fn border_longest_stroke(pattern: &str) -> f32 {
+        let mut sheet = serde_json::json!({"class":"sheet","title":"t","mindcraftHandDrawn":true,"rootTopic":{"id":"root","title":"Root","style":{"properties":{"border-line-pattern":pattern}}}});
+        sheet["rootTopic"]["style"]["properties"]["border-line-pattern"] = serde_json::json!(pattern);
+        let map = map_for(&sheet);
+        let node = &map.nodes[0];
+        let (r, radius, z) = (node.rect, 8., 1.);
+        painted_shapes(|p| topic_body(p, node, r, radius, z))
+            .into_iter()
+            .map(|s| match s {
+                egui::Shape::LineSegment { points, .. } => (points[0] - points[1]).length(),
+                egui::Shape::Path(p) => p.points.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>(),
+                _ => 0.,
+            })
+            .fold(0.0_f32, f32::max)
+    }
+
+    fn border_shape_count(pattern: &str) -> usize {
+        let mut sheet = serde_json::json!({"class":"sheet","title":"t","mindcraftHandDrawn":true,"rootTopic":{"id":"root","title":"Root","style":{"properties":{"border-line-pattern":pattern}},"children":{"attached":[{"id":"a","title":"A","style":{"properties":{"border-line-pattern":pattern}}}]}}});
+        sheet["rootTopic"]["style"]["properties"]["border-line-pattern"] = serde_json::json!(pattern);
+        let map = map_for(&sheet);
+        let node = &map.nodes[0];
+        let (r, radius, z) = (node.rect, 8., 1.);
+        painted_shapes(|p| topic_body(p, node, r, radius, z))
+            .into_iter()
+            .filter(|s| !matches!(s, egui::Shape::Rect(_)))
+            .count()
+    }
+
+    #[test]
+    fn hand_drawn_borders_keep_their_line_pattern() {
+        let solid = border_shape_count("solid");
+        let dash = border_shape_count("dash");
+        assert!(dash > solid * 2, "手绘边框不能把虚线吃掉: solid={solid} dash={dash}");
+        // …and no single stroke may run round the whole topic, which is what an unpatterned
+        // outline would do.
+        let longest = border_longest_stroke("dash");
+        let perimeter = border_longest_stroke("solid");
+        assert!(longest < perimeter * 0.9, "虚线应该被切成小段: longest={longest} solid={perimeter}");
     }
 
     fn painted_shapes(f: impl FnOnce(&egui::Painter)) -> Vec<egui::Shape> {

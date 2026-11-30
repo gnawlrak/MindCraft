@@ -9,3 +9,7 @@
 /app/checks/
 *.app/
 *.dmg
+
+# open-code-review output
+.ocr/
+
