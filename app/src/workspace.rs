@@ -169,7 +169,7 @@ impl Workspace {
             }
             Choice::Open => {
                 let Some(p) = rfd::FileDialog::new()
-                    .add_filter("支持的导图", &["xmind", "md", "markdown", "opml", "mm"])
+                    .add_filter("支持的导图", &["xmind", "mindcraft", "md", "markdown", "opml", "mm"])
                     .pick_file()
                 else {
                     return;

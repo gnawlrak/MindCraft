@@ -20,6 +20,25 @@
     <key>CFBundleTypeRole</key><string>Editor</string>
     <key>LSHandlerRank</key><string>Alternate</string>
   </dict>
+  <dict>
+    <key>CFBundleTypeName</key><string>MindCraft Freeform Map</string>
+    <key>CFBundleTypeExtensions</key><array><string>mindcraft</string></array>
+    <key>LSItemContentTypes</key><array><string>local.mindcraft.document</string></array>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+  </dict>
+</array>
+<key>UTExportedTypeDeclarations</key>
+<array>
+  <dict>
+    <key>UTTypeIdentifier</key><string>local.mindcraft.document</string>
+    <key>UTTypeDescription</key><string>MindCraft Freeform Map</string>
+    <key>UTTypeConformsTo</key><array><string>public.zip-archive</string><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key>
+    <dict>
+      <key>public.filename-extension</key><array><string>mindcraft</string></array>
+    </dict>
+  </dict>
 </array>
 <key>UTImportedTypeDeclarations</key>
 <array>

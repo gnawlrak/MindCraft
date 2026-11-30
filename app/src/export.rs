@@ -390,14 +390,35 @@ pub fn to_svg(ctx: &egui::Context, sheet: &Value, layout: usize, palette: usize)
 
     for rel in &scene.relations {
         let [p0, p1, p2, p3] = rel.points;
-        let dash = if rel.dashed { " stroke-dasharray=\"5,4\"" } else { "" };
+        let dash = match rel.line_pattern.as_str() {
+            "dash" => " stroke-dasharray=\"6,4\"",
+            "longDash" => " stroke-dasharray=\"12,6\"",
+            "dot" => " stroke-dasharray=\"2,3\"",
+            "dashDot" => " stroke-dasharray=\"10,4,2,4\"",
+            _ => "",
+        };
+        let (d, mid) = match rel.line_class.as_str() {
+            "straight" => (
+                format!("M {:.2} {:.2} L {:.2} {:.2}", p0.x, p0.y, p3.x, p3.y),
+                p0.lerp(p3, 0.5),
+            ),
+            "elbow" => {
+                let mx = (p1.x + p2.x) * 0.5;
+                (
+                    format!("M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}", p0.x, p0.y, mx, p0.y, mx, p3.y, p3.x, p3.y),
+                    egui::pos2(mx, (p0.y + p3.y) * 0.5),
+                )
+            }
+            _ => (
+                format!("M {:.2} {:.2} C {:.2} {:.2}, {:.2} {:.2}, {:.2} {:.2}", p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y),
+                egui::epaint::CubicBezierShape::from_points_stroke(rel.points, false, Color32::TRANSPARENT, egui::Stroke::NONE).sample(0.5),
+            ),
+        };
         svg.push_str(&format!(
-            "<path d=\"M {:.2} {:.2} C {:.2} {:.2}, {:.2} {:.2}, {:.2} {:.2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\"{dash}/>\n",
-            p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y,
+            "<path d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\"{dash}/>\n",
             hex_color(rel.stroke.color), rel.stroke.width
         ));
         if !rel.title.is_empty() {
-            let mid = egui::epaint::CubicBezierShape::from_points_stroke(rel.points, false, Color32::TRANSPARENT, egui::Stroke::NONE).sample(0.5);
             svg.push_str(&format!(
                 "<text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-size=\"{:.1}\" font-family=\"sans-serif\" fill=\"{}\">{}</text>\n",
                 mid.x, mid.y, rel.font, hex_color(rel.text), xml_escape(&rel.title)
@@ -633,7 +654,7 @@ fn open_for_batch(path: &Path) -> Result<Document, String> {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("MindCraft");
     match ext.as_str() {
-        "xmind" | "" => Document::open(path),
+        "xmind" | "mindcraft" | "" => Document::open(path),
         "md" | "markdown" => {
             let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
             Ok(crate::import::import_markdown(&text, stem))

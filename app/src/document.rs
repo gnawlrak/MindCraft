@@ -270,7 +270,13 @@ impl Document {
             }
         } else {
             zip.start_file("metadata.json", text_opts)?;
-            serde_json::to_writer(&mut zip, &json!({"dataStructureVersion":"3"}))?;
+            let freeform = sheets.iter().any(|s| s["mindcraftFreeform"] == true);
+            let meta = if freeform {
+                json!({"dataStructureVersion":"3","mindcraftFormat":1})
+            } else {
+                json!({"dataStructureVersion":"3"})
+            };
+            serde_json::to_writer(&mut zip, &meta)?;
         }
         if let Some(png) = thumbnail {
             zip.start_file("Thumbnails/thumbnail.png", binary_opts)?;

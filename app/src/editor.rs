@@ -635,6 +635,70 @@ mod tests {
         assert!(e.zen_started.is_none());
         assert!(!e.gantt);
     }
+
+    #[test]
+    fn freeform_mode_snapshots_positions_guards_xmind_and_restores_tree() {
+        let mut e = Editor::new(None, None);
+        assert!(!e.is_freeform());
+        assert_eq!(e.save_extension(), "xmind");
+
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+
+        let child_id = text(&kids(e.root(), "attached")[0], "id").to_owned();
+        let root_id_str = root_id(e.sheet());
+        let child_count_before = kids(e.root(), "attached").len();
+
+        e.set_freeform_mode(&ctx, true);
+        assert!(e.is_freeform());
+        assert!(e.doc_has_freeform());
+        assert_eq!(e.save_extension(), "mindcraft");
+        assert!(e.root()["position"]["x"].is_number());
+        assert!(kids(e.root(), "attached")[0]["position"]["x"].is_number());
+
+        // Freeform mode allows moving root and attached topics freely.
+        e.apply(Action::Move(root_id_str.clone(), 42.0, -18.0));
+        assert_eq!(e.root()["position"], json!({ "x": 42.0, "y": -18.0 }));
+        e.apply(Action::Move(child_id.clone(), 210.0, 95.0));
+        assert_eq!(kids(e.root(), "attached")[0]["position"], json!({ "x": 210.0, "y": 95.0 }));
+
+        // Reverting back to tree mode strips attached positions without losing nodes.
+        e.set_freeform_mode(&ctx, false);
+        assert!(!e.is_freeform());
+        assert_eq!(e.save_extension(), "xmind");
+        assert!(e.root().get("position").is_none());
+        assert!(kids(e.root(), "attached")[0].get("position").is_none());
+        assert_eq!(kids(e.root(), "attached").len(), child_count_before);
+    }
+
+    #[test]
+    fn enhanced_relationship_styles_flip_and_reset_undo_cleanly() {
+        let mut e = Editor::new(None, None);
+        let a = text(&kids(e.root(), "attached")[0], "id").to_owned();
+        let b = text(&kids(e.root(), "attached")[1], "id").to_owned();
+        e.doc.sheets[0]["relationships"] = json!([{
+            "id": "rel-m2",
+            "end1Id": a,
+            "end2Id": b,
+            "controlPoints": { "0": {"x": 20.0, "y": -10.0}, "1": {"x": -15.0, "y": 15.0} }
+        }]);
+
+        e.apply(Action::StyleRelation("rel-m2".into(), "line-class".into(), "elbow".into()));
+        e.apply(Action::StyleRelation("rel-m2".into(), "arrow-begin-class".into(), "diamond".into()));
+        assert_eq!(e.sheet()["relationships"][0]["style"]["properties"]["line-class"], "elbow");
+        assert_eq!(e.sheet()["relationships"][0]["style"]["properties"]["arrow-begin-class"], "diamond");
+
+        e.apply(Action::FlipRelation("rel-m2".into()));
+        assert_eq!(e.sheet()["relationships"][0]["end1Id"], b);
+        assert_eq!(e.sheet()["relationships"][0]["end2Id"], a);
+
+        e.apply(Action::ResetRelationControl("rel-m2".into()));
+        assert!(e.sheet()["relationships"][0].get("controlPoints").is_none());
+
+        e.history(true);
+        assert!(e.sheet()["relationships"][0].get("controlPoints").is_some());
+    }
 }
 type Path = Vec<(&'static str, usize)>;
 const GROUPS: [&str; 4] = ["attached", "detached", "summary", "callout"];
@@ -787,6 +851,7 @@ pub struct Editor {
     pub export_transparent_bg: bool,
     pub export_expand_folded: bool,
     pub save_thumbnail: bool,
+    pub freeform_warn_open: bool,
     pub just_saved: Option<PathBuf>,
     pub(crate) last_message: String,
     pub(crate) message_at: Option<std::time::Instant>,
@@ -845,6 +910,7 @@ impl Editor {
             export_transparent_bg: false,
             export_expand_folded: true,
             save_thumbnail: true,
+            freeform_warn_open: false,
             just_saved: None,
             last_message: String::new(),
             message_at: None,
@@ -854,6 +920,68 @@ impl Editor {
             e.load(p);
         }
         e
+    }
+    pub fn is_freeform(&self) -> bool {
+        self.sheet()["mindcraftFreeform"] == true
+    }
+    pub fn doc_has_freeform(&self) -> bool {
+        self.doc.sheets.iter().any(|s| s["mindcraftFreeform"] == true)
+    }
+    pub fn save_extension(&self) -> &'static str {
+        if self.doc_has_freeform() { "mindcraft" } else { "xmind" }
+    }
+    pub fn set_freeform_mode(&mut self, ctx: &egui::Context, enable: bool) {
+        self.mark();
+        if enable {
+            let centers = self.canvas.topic_centers(ctx, self.sheet());
+            fn apply_positions(node: &mut Value, centers: &std::collections::HashMap<String, (f32, f32)>) {
+                if let Some(id) = node["id"].as_str() {
+                    if let Some(&(x, y)) = centers.get(id) {
+                        node["position"] = json!({ "x": x, "y": y });
+                    }
+                }
+                if let Some(children) = node.get_mut("children").and_then(Value::as_object_mut) {
+                    for group in ["attached", "detached", "summary", "callout"] {
+                        if let Some(arr) = children.get_mut(group).and_then(Value::as_array_mut) {
+                            for child in arr {
+                                apply_positions(child, centers);
+                            }
+                        }
+                    }
+                }
+            }
+            apply_positions(&mut self.doc.sheets[self.index]["rootTopic"], &centers);
+            self.doc.sheets[self.index]["mindcraftFreeform"] = json!(true);
+            self.message = "已进入自由模式（默认保存为 .mindcraft，无法导出 .xmind）".into();
+        } else {
+            if let Some(obj) = self.doc.sheets[self.index].as_object_mut() {
+                obj.remove("mindcraftFreeform");
+            }
+            fn strip_attached_positions(node: &mut Value, is_attached: bool) {
+                if is_attached {
+                    if let Some(obj) = node.as_object_mut() {
+                        obj.remove("position");
+                    }
+                }
+                if let Some(children) = node.get_mut("children").and_then(Value::as_object_mut) {
+                    if let Some(arr) = children.get_mut("attached").and_then(Value::as_array_mut) {
+                        for child in arr {
+                            strip_attached_positions(child, true);
+                        }
+                    }
+                    for group in ["detached", "summary", "callout"] {
+                        if let Some(arr) = children.get_mut(group).and_then(Value::as_array_mut) {
+                            for child in arr {
+                                strip_attached_positions(child, false);
+                            }
+                        }
+                    }
+                }
+            }
+            strip_attached_positions(&mut self.doc.sheets[self.index]["rootTopic"], true);
+            self.message = "已恢复树形自动排版".into();
+        }
+        self.canvas.fit();
     }
     pub fn sheet(&self) -> &Value {
         &self.doc.sheets[self.index]
@@ -1294,9 +1422,10 @@ impl Editor {
             Action::Delete(id) => self.delete_selection(vec![id]),
             Action::DeleteMany(ids) => self.delete_selection(ids),
             Action::Move(id, x, y) => {
+                let freeform = self.is_freeform();
                 if let Some(p) = self.path_to(&id) {
                     let pos = json!({"x":x,"y":y});
-                    if p.last().is_some_and(|s|matches!(s.0,"detached"|"attached"))
+                    if (freeform || p.last().is_some_and(|s|matches!(s.0,"detached"|"attached")))
                         && x.is_finite()
                         && y.is_finite()
                         && at(self.root(), &p)["position"] != pos
@@ -1539,6 +1668,30 @@ impl Editor {
                         "0": {"x": c0[0], "y": c0[1]},
                         "1": {"x": c1[0], "y": c1[1]}
                     });
+                }
+            }
+            Action::StyleRelation(rid, key, val) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    self.doc.sheets[self.index]["relationships"][idx]["style"]["properties"][key] = json!(val);
+                }
+            }
+            Action::FlipRelation(rid) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    let rel = &mut self.doc.sheets[self.index]["relationships"][idx];
+                    let e1 = rel["end1Id"].clone();
+                    let e2 = rel["end2Id"].clone();
+                    rel["end1Id"] = e2;
+                    rel["end2Id"] = e1;
+                }
+            }
+            Action::ResetRelationControl(rid) => {
+                if let Some(idx) = self.sheet()["relationships"].as_array().and_then(|a| a.iter().position(|r| r["id"] == rid)) {
+                    self.mark();
+                    if let Some(obj) = self.doc.sheets[self.index]["relationships"][idx].as_object_mut() {
+                        obj.remove("controlPoints");
+                    }
                 }
             }
         }
@@ -2049,7 +2202,7 @@ impl Editor {
                 .and_then(|s| crate::import::import_freemind(&s, fallback)),
             _ => Document::open(&p),
         };
-        let is_xmind = matches!(ext.as_str(), "" | "xmind");
+        let is_xmind = matches!(ext.as_str(), "" | "xmind" | "mindcraft");
         match loaded {
             Ok(doc) if !doc.sheets.is_empty() => {
                 if self.confirm() {
@@ -2063,7 +2216,7 @@ impl Editor {
     }
     pub fn open(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("支持的导图", &["xmind", "md", "opml", "mm"])
+            .add_filter("支持的导图", &["xmind", "mindcraft", "md", "opml", "mm"])
             .pick_file()
         {
             self.load(p)
@@ -2172,7 +2325,10 @@ impl Editor {
         if let Some(s) = self.edit.take() {
             self.apply(Action::Commit(self.selected.clone(), s));
         }
-        let dest = if as_copy || self.path.is_none() || self.imported {
+        let target_ext = self.save_extension();
+        let force_new_ext = self.doc_has_freeform()
+            && self.path.as_ref().is_some_and(|p| p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xmind")));
+        let dest = if as_copy || self.path.is_none() || self.imported || force_new_ext {
             let title = self
                 .path
                 .as_ref()
@@ -2180,9 +2336,10 @@ impl Editor {
                 .and_then(|s| s.to_str())
                 .unwrap_or(text(self.root(), "title"));
             let suffix = if self.imported { " 副本" } else { "" };
+            let filter_name = if target_ext == "mindcraft" { "MindCraft 自由导图" } else { "思维导图" };
             rfd::FileDialog::new()
-                .add_filter("思维导图", &["xmind"])
-                .set_file_name(format!("{title}{suffix}.xmind"))
+                .add_filter(filter_name, &[target_ext])
+                .set_file_name(format!("{title}{suffix}.{target_ext}"))
                 .save_file()
         } else {
             self.path.clone()

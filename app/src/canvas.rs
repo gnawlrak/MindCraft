@@ -29,6 +29,7 @@ pub enum Action {
     OpenLink(String), CopyStyle(String), PasteStyle(String), ResetStyle(String),
     ToggleScope(String), SortChildren(String),
     EditRelation(String), DeleteRelation(String), MoveRelationControl(String, [f32; 2], [f32; 2]),
+    StyleRelation(String, String, String), FlipRelation(String), ResetRelationControl(String),
 }
 
 pub struct Canvas {
@@ -1037,6 +1038,17 @@ impl Canvas {
         if let Some(ctx)=&self.measure_ctx {return collect(ctx);}
         let mut ids=vec![]; let _=egui::Context::default().run(Default::default(),|ctx|ids=collect(ctx)); ids
     }
+
+    pub fn topic_centers(&self, ctx: &egui::Context, sheet: &Value) -> HashMap<String, (f32, f32)> {
+        if let Some(cached) = self.cached_map_for(sheet) {
+            return cached.nodes.iter().map(|n| (n.id().to_owned(), (n.rect.center().x, n.rect.center().y))).collect();
+        }
+        Map::build(&ctx.debug_painter(), sheet, self.layout, self.palette)
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, (n.rect.center().x, n.rect.center().y)))
+            .collect()
+    }
     #[cfg(test)]
     pub fn show(&mut self, ui:&mut egui::Ui, sheet:&Value, selected:&str, edit:&mut Option<String>, doc:&Document) -> Vec<Action> {
         let selected_ids = [selected.to_owned()];
@@ -1129,12 +1141,13 @@ impl Canvas {
         let pan_drag = response.drag_started_by(middle)
             || response.drag_started_by(egui::PointerButton::Secondary)
             || (topic_lift && ui.input(|s| s.key_down(egui::Key::Space)));
+        let freeform = sheet["mindcraftFreeform"] == true;
         if self.summary_grab.is_none() && self.drag.is_none() && self.marquee.is_none() && !self.panning && !self.drag_cancelled && (topic_lift || pan_drag) {
             if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
                 let pt = view.world(start);
                 if pan_drag {
                     self.panning = true;
-                } else if let Some(i) = map.hit(pt,0..0).filter(|&i| i != 0 && !map.nodes[i].summary) {
+                } else if let Some(i) = map.hit(pt,0..0).filter(|&i| (freeform || i != 0) && !map.nodes[i].summary) {
                     let n = &map.nodes[i];
                     self.drag = Some((n.id().to_owned(), n.rect.center()-pt));
                     if selected_set.len() <= 1 || !selected_set.contains(n.id()) {
@@ -1187,7 +1200,7 @@ impl Canvas {
                 let (shift,copy,pin) = ui.input(|s|(s.modifiers.shift,s.modifiers.alt,s.modifiers.command && !s.modifiers.alt && !s.modifiers.shift));
                 let main_free=map.nodes[i].parent==Some(0) && sheet["topicPositioning"]=="free";
                 let floating_free=map.nodes[i].parent.is_none() && sheet["floatingTopicFlexible"]==true;
-                let free = shift || pin || main_free || floating_free;
+                let free = freeform || shift || pin || main_free || floating_free;
                 if area.contains(pt) && !free {
                     // Over a topic: its middle reparents, its top/bottom quarter reorders next to it.
                     // Between topics: the whole gap belongs to the nearer sibling, so a drop in the
@@ -1236,7 +1249,7 @@ impl Canvas {
                 ui.ctx().set_cursor_icon(if copy {egui::CursorIcon::Copy} else {egui::CursorIcon::Grabbing});
                 if ui.input(|s|s.pointer.primary_released()) && area.contains(pt) {
                     let previous=actions.len();
-                    if pin || ((main_free || floating_free) && !shift) {actions.push(Action::Move(id.clone(),center.x,center.y));}
+                    if freeform || pin || ((main_free || floating_free) && !shift) {actions.push(Action::Move(id.clone(),center.x,center.y));}
                     else if let Some((j,below)) = insertion {
                         let n=&map.nodes[j];
                         let after=below ^ n.parent.is_some_and(|owner|map.reversed_lane(owner,n.side));
@@ -1303,7 +1316,7 @@ impl Canvas {
         }
         let rel_hit = hover_pt.and_then(|pt| {
             relations.iter().find(|r| {
-                let flat = r.curve().flatten(Some(1.0));
+                let flat = r.polyline();
                 flat.windows(2).any(|w| {
                     let d = w[1] - w[0];
                     let t = ((pt - w[0]).dot(d) / d.length_sq().max(f32::EPSILON)).clamp(0., 1.);
@@ -1393,8 +1406,51 @@ impl Canvas {
                     }
                 }
             } else if let Some(ref rid) = self.selected_rel {
+                let rel_ref = relations.iter().find(|r| r.id == rid);
                 if crate::interface::menu_item(ui, Some('\u{e132}'), "编辑联系线文字…", None, true).clicked() {
                     actions.push(Action::EditRelation(rid.clone())); ui.close_menu();
+                }
+                ui.menu_button("线形", |ui| {
+                    let cur = rel_ref.map_or("curve", |r| r.line_class.as_str());
+                    for (label, code) in [("曲线", "curve"), ("直线", "straight"), ("折线", "elbow")] {
+                        if crate::interface::menu_check(ui, label, cur == code).clicked() {
+                            actions.push(Action::StyleRelation(rid.clone(), "line-class".into(), code.into()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("线型", |ui| {
+                    let cur = rel_ref.map_or("dash", |r| r.line_pattern.as_str());
+                    for (label, code) in [("虚线", "dash"), ("实线", "solid"), ("点线", "dot"), ("长虚线", "longDash"), ("点划线", "dashDot")] {
+                        if crate::interface::menu_check(ui, label, cur == code).clicked() {
+                            actions.push(Action::StyleRelation(rid.clone(), "line-pattern".into(), code.into()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("起点箭头", |ui| {
+                    let cur = rel_ref.map_or("none", |r| r.begin_arrow.as_str());
+                    for (label, code) in [("无", "none"), ("箭头", "arrow"), ("实心三角", "triangle"), ("圆点", "dot"), ("菱形", "diamond")] {
+                        if crate::interface::menu_check(ui, label, cur == code).clicked() {
+                            actions.push(Action::StyleRelation(rid.clone(), "arrow-begin-class".into(), code.into()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("终点箭头", |ui| {
+                    let cur = rel_ref.map_or("arrow", |r| r.end_arrow.as_str());
+                    for (label, code) in [("无", "none"), ("箭头", "arrow"), ("实心三角", "triangle"), ("圆点", "dot"), ("菱形", "diamond")] {
+                        if crate::interface::menu_check(ui, label, cur == code).clicked() {
+                            actions.push(Action::StyleRelation(rid.clone(), "arrow-end-class".into(), code.into()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if crate::interface::menu_item(ui, Some('\u{e14b}'), "反转方向", None, true).clicked() {
+                    actions.push(Action::FlipRelation(rid.clone())); ui.close_menu();
+                }
+                if crate::interface::menu_item(ui, Some('\u{e14b}'), "重置弯曲", None, true).clicked() {
+                    actions.push(Action::ResetRelationControl(rid.clone())); ui.close_menu();
                 }
                 crate::interface::menu_sep(ui);
                 if crate::interface::menu_item_danger(ui, Some('\u{e18d}'), "删除联系线", true).clicked() {
@@ -1950,27 +2006,74 @@ fn draw_topic(p:&Painter,n:&Node,v:View,selected:bool,drop:bool,near:bool,editin
     }
 }
 
-struct Relation<'a> { id:&'a str, ends:[&'a str;2], base:[Pos2;2], points:[Pos2;4], title:&'a str, stroke:Stroke, dashed:bool, text: Color, font:f32 }
+fn draw_rel_arrow(p: &Painter, tip: Pos2, dir: Vec2, kind: &str, stroke: Stroke, z: f32) {
+    if dir.length_sq() < 1e-6 || kind == "none" {
+        return;
+    }
+    let dir = dir.normalized();
+    let back = tip - dir * 8.0 * z;
+    let wing = dir.rot90() * 3.8 * z;
+    match kind {
+        "triangle" => {
+            p.add(egui::Shape::convex_polygon(vec![tip, back + wing, back - wing], stroke.color, Stroke::NONE));
+        }
+        "dot" => {
+            p.circle_filled(tip - dir * 4.0 * z, 3.6 * z, stroke.color);
+        }
+        "diamond" => {
+            let mid = tip - dir * 5.0 * z;
+            let tail = tip - dir * 10.0 * z;
+            p.add(egui::Shape::convex_polygon(vec![tip, mid + wing, tail, mid - wing], stroke.color, Stroke::NONE));
+        }
+        _ => {
+            p.add(egui::Shape::line(vec![back + wing, tip, back - wing], stroke));
+        }
+    }
+}
+
+struct Relation<'a> {
+    id:&'a str, ends:[&'a str;2], base:[Pos2;2], points:[Pos2;4], title:&'a str, stroke:Stroke,
+    line_class: String, line_pattern: String, begin_arrow: String, end_arrow: String,
+    text: Color, font:f32
+}
 impl Relation<'_> {
     fn curve(&self) -> egui::epaint::CubicBezierShape {egui::epaint::CubicBezierShape::from_points_stroke(self.points,false,Color::TRANSPARENT,Stroke::NONE)}
+    fn polyline(&self) -> Vec<Pos2> {
+        match self.line_class.as_str() {
+            "straight" => vec![self.points[0], self.points[3]],
+            "elbow" => {
+                let mx = (self.points[1].x + self.points[2].x) * 0.5;
+                vec![self.points[0], pos2(mx, self.points[0].y), pos2(mx, self.points[3].y), self.points[3]]
+            }
+            _ => self.curve().flatten(Some(0.6)),
+        }
+    }
+    fn midpoint(&self) -> Pos2 {
+        match self.line_class.as_str() {
+            "straight" => self.points[0].lerp(self.points[3], 0.5),
+            "elbow" => {
+                let mx = (self.points[1].x + self.points[2].x) * 0.5;
+                pos2(mx, (self.points[0].y + self.points[3].y) * 0.5)
+            }
+            _ => self.curve().sample(0.5),
+        }
+    }
     fn bounds(&self,p:&Painter) -> Rect {
-        let curve=self.curve();
-        let mut r=Rect::from_points(&curve.flatten(Some(0.5)));
-        if !self.title.is_empty() {let g=p.layout(self.title.into(),FontId::proportional(self.font),self.text,180.);r=r.union(Rect::from_center_size(curve.sample(0.5),g.size()+Vec2::splat(8.)));} r
+        let mut r=Rect::from_points(&self.polyline());
+        if !self.title.is_empty() {let g=p.layout(self.title.into(),FontId::proportional(self.font),self.text,180.);r=r.union(Rect::from_center_size(self.midpoint(),g.size()+Vec2::splat(8.)));} r
     }
     fn paint(&self, p: &Painter, v: View, paper: Color) {
         let z=v.z; let color=self.stroke.color;
-        let pts=self.points.map(|x|v.screen(x));
-        if !Rect::from_points(&pts).expand(100.*z).intersects(p.clip_rect()) {return;}
-        let curve=egui::epaint::CubicBezierShape::from_points_stroke(pts,false,Color::TRANSPARENT,Stroke::NONE);
+        let line: Vec<Pos2> = self.polyline().into_iter().map(|pt| v.screen(pt)).collect();
+        if line.len() < 2 || !Rect::from_points(&line).expand(100.*z).intersects(p.clip_rect()) {return;}
         let stroke=Stroke::new(self.stroke.width*z,color);
-        let line=curve.flatten(Some(0.6));
-        if self.dashed { p.extend(egui::Shape::dashed_line(&line,stroke,5.*z,4.*z)); } else {p.add(egui::Shape::line(line,stroke));}
-        let end=pts[3];let dir=(end-pts[2]).normalized();let back=end-dir*8.*z;let wing=dir.rot90()*3.8*z;
-        p.add(egui::Shape::line(vec![back+wing,end,back-wing],stroke));
+        patterned_line(p, line.clone(), stroke, &self.line_pattern, z);
+        draw_rel_arrow(p, line[0], line[0] - line[1], &self.begin_arrow, stroke, z);
+        let last = line.len() - 1;
+        draw_rel_arrow(p, line[last], line[last] - line[last - 1], &self.end_arrow, stroke, z);
         if !self.title.is_empty() {
             let g=p.layout(self.title.into(),FontId::proportional(self.font*z),self.text,180.*z);
-            let r=Rect::from_center_size(curve.sample(0.5),g.size());p.rect_filled(r.expand(3.*z),2.*z,paper);p.galley(r.min,g,self.text);
+            let r=Rect::from_center_size(v.screen(self.midpoint()),g.size());p.rect_filled(r.expand(3.*z),2.*z,paper);p.galley(r.min,g,self.text);
         }
     }
 }
@@ -2001,8 +2104,31 @@ fn relationship_curves<'a>(map:&Map,sheet:&'a Value) -> Vec<Relation<'a>> {
         let style = Style::new(&sheet["theme"],"relationship",rel);
         let mut stroke = style.stroke("line-color","line-width",Stroke::new(1.4_f32,rgb(0x7d738c)));
         if sheet["relationshipAutoColor"]=="follow-target-topic" {stroke.color=if target.fill.a()>=128 {target.fill} else {target.line.color};}
-        Some(Relation{id:field(rel,"id"), ends:[field(rel,"end1Id"),field(rel,"end2Id")], base:[base_c1,base_c2], points:[rim(a,c1),c1,c2,rim(b,c2)],title:field(rel,"title"),stroke,
-            dashed:style.text("line-pattern")!="solid", text:style.color("fo:color").unwrap_or(if map.dark_paper { rgb(0xe8ebf0) } else { stroke.color }),
+        let line_class = match style.text("line-class").rsplit('.').next().unwrap_or("") {
+            "straight" => "straight",
+            "elbow" | "roundedElbow" => "elbow",
+            _ => "curve",
+        }.to_owned();
+        let line_pattern = match style.text("line-pattern") {
+            "" => "dash",
+            other => other,
+        }.to_owned();
+        let begin_arrow = match style.text("arrow-begin-class").rsplit('.').next().unwrap_or("") {
+            "" => "none",
+            other => other,
+        }.to_owned();
+        let end_arrow = match style.text("arrow-end-class").rsplit('.').next().unwrap_or("") {
+            "" => "arrow",
+            other => other,
+        }.to_owned();
+        let (p0, p3) = if line_class == "straight" {
+            (rim(a, b.center()), rim(b, a.center()))
+        } else {
+            (rim(a, c1), rim(b, c2))
+        };
+        Some(Relation{id:field(rel,"id"), ends:[field(rel,"end1Id"),field(rel,"end2Id")], base:[base_c1,base_c2], points:[p0,c1,c2,p3],title:field(rel,"title"),stroke,
+            line_class, line_pattern, begin_arrow, end_arrow,
+            text:style.color("fo:color").unwrap_or(if map.dark_paper { rgb(0xe8ebf0) } else { stroke.color }),
             font:style.length("fo:font-size").unwrap_or(12.).clamp(4.,160.)})
     }).collect()
 }
@@ -2060,7 +2186,10 @@ pub(crate) struct ExportRelation {
     pub points: [Pos2; 4],
     pub title: String,
     pub stroke: Stroke,
-    pub dashed: bool,
+    pub line_class: String,
+    pub line_pattern: String,
+    pub begin_arrow: String,
+    pub end_arrow: String,
     pub text: Color,
     pub font: f32,
 }
@@ -2163,7 +2292,10 @@ pub(crate) fn export_scene(ctx: &egui::Context, sheet: &Value, layout: usize, pa
         }).collect(),
         summaries,
         relations: relations.into_iter().map(|r| ExportRelation {
-            points: r.points, title: r.title.to_owned(), stroke: r.stroke, dashed: r.dashed, text: r.text, font: r.font,
+            points: r.points, title: r.title.to_owned(), stroke: r.stroke,
+            line_class: r.line_class, line_pattern: r.line_pattern,
+            begin_arrow: r.begin_arrow, end_arrow: r.end_arrow,
+            text: r.text, font: r.font,
         }).collect(),
     }
 }

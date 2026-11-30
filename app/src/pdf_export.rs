@@ -793,35 +793,57 @@ fn render_scene_page(
     for rel in &scene.relations {
         let [p0, p1, p2, p3] = rel.points;
         pb.set_stroke(rel.stroke.color, rel.stroke.width);
-        if rel.dashed {
-            pb.set_dash("dash");
-        }
-        let _ = writeln!(
-            pb.buf,
-            "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c S",
-            pb.px(p0.x),
-            pb.py(p0.y),
-            pb.px(p1.x),
-            pb.py(p1.y),
-            pb.px(p2.x),
-            pb.py(p2.y),
-            pb.px(p3.x),
-            pb.py(p3.y),
-        );
+        pb.set_dash(&rel.line_pattern);
+        let mid = match rel.line_class.as_str() {
+            "straight" => {
+                pb.trace_poly(&[p0, p3], false);
+                pb.buf.push_str("S\n");
+                p0.lerp(p3, 0.5)
+            }
+            "elbow" => {
+                let mx = (p1.x + p2.x) * 0.5;
+                pb.trace_poly(&[p0, egui::pos2(mx, p0.y), egui::pos2(mx, p3.y), p3], false);
+                pb.buf.push_str("S\n");
+                egui::pos2(mx, (p0.y + p3.y) * 0.5)
+            }
+            _ => {
+                let _ = writeln!(
+                    pb.buf,
+                    "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c S",
+                    pb.px(p0.x),
+                    pb.py(p0.y),
+                    pb.px(p1.x),
+                    pb.py(p1.y),
+                    pb.px(p2.x),
+                    pb.py(p2.y),
+                    pb.px(p3.x),
+                    pb.py(p3.y),
+                );
+                egui::epaint::CubicBezierShape::from_points_stroke(
+                    rel.points,
+                    false,
+                    Color32::TRANSPARENT,
+                    egui::Stroke::NONE,
+                )
+                .sample(0.5)
+            }
+        };
         pb.reset_dash();
         let dir = (p3 - p2).normalized();
-        let back = p3 - dir * 8.0;
-        let wing = dir.rot90() * 3.8;
-        pb.trace_poly(&[back + wing, p3, back - wing], false);
-        pb.buf.push_str("S\n");
+        if rel.end_arrow != "none" {
+            let back = p3 - dir * 8.0;
+            let wing = dir.rot90() * 3.8;
+            pb.trace_poly(&[back + wing, p3, back - wing], false);
+            pb.buf.push_str("S\n");
+        }
+        if rel.begin_arrow != "none" {
+            let bdir = (p0 - p1).normalized();
+            let back = p0 - bdir * 8.0;
+            let wing = bdir.rot90() * 3.8;
+            pb.trace_poly(&[back + wing, p0, back - wing], false);
+            pb.buf.push_str("S\n");
+        }
         if !rel.title.is_empty() {
-            let mid = egui::epaint::CubicBezierShape::from_points_stroke(
-                rel.points,
-                false,
-                Color32::TRANSPARENT,
-                egui::Stroke::NONE,
-            )
-            .sample(0.5);
             let (tw, asc, desc) = fonts.measure_line(&rel.title, rel.font, "", "");
             let th = (asc - desc).max(rel.font);
             let pill = Rect::from_center_size(mid, egui::vec2(tw + 6.0, th + 4.0));

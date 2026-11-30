@@ -713,6 +713,19 @@ impl Editor {
                                 if menu_item(ui, Some('\u{e164}'), "公式 (LaTeX)…", None, true).clicked() { self.field("公式"); }
                                 if menu_item(ui, Some('\u{e132}'), "备注…", None, true).clicked() { self.field("备注"); }
                             });
+                            let freeform = self.is_freeform();
+                            let free_tip = if freeform {
+                                "自由模式已开启（点击恢复树形自动排版）"
+                            } else {
+                                "切换到自由模式（无法导出 .xmind，默认保存为 .mindcraft）"
+                            };
+                            if tool(ui, '\u{e126}', "", free_tip, freeform, true).clicked() {
+                                if freeform {
+                                    self.set_freeform_mode(ctx, false);
+                                } else {
+                                    self.freeform_warn_open = true;
+                                }
+                            }
                         });
                     });
                 }
@@ -735,8 +748,14 @@ impl Editor {
                             }
                         }
                         let export = tool(ui, '\u{e158}', "", "分享与导出", false, true);
-                        popup(ui, &export, false, 236., |ui| {
-                            if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() { self.save(true); }
+                        popup(ui, &export, false, 244., |ui| {
+                            if self.doc_has_freeform() {
+                                if menu_item(ui, Some('\u{e150}'), "另存为 .mindcraft…", None, true).clicked() { self.save(true); }
+                                menu_item(ui, Some('\u{e150}'), "另存为 .xmind（自由模式不可用）", None, false)
+                                    .on_disabled_hover_text("自由模式使用自由坐标，无法导出兼容 Xmind 的 .xmind 文件");
+                            } else if menu_item(ui, Some('\u{e150}'), "另存为 .xmind…", None, true).clicked() {
+                                self.save(true);
+                            }
                             menu_sep(ui);
                             if menu_check(ui, "导出时自动展开折叠", self.export_expand_folded).clicked() {
                                 self.export_expand_folded = !self.export_expand_folded;
@@ -1144,6 +1163,34 @@ impl Editor {
         }
         self.maybe_autosave();
         self.finish_frame(ctx);
+        if self.freeform_warn_open {
+            let p = ChromePalette::new(self.dark_mode);
+            egui::Window::new("切换到自由模式？")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.label("自由模式下所有主题均可自由拖拽定位，不再受树形结构约束。");
+                    ui.add_space(6.0);
+                    ui.colored_label(
+                        p.acc,
+                        "注意：自由模式下无法保存或导出兼容 Xmind 的 .xmind 文件，将默认保存为自有 .mindcraft 格式（仍可导出 PDF / PNG / SVG / Markdown）。",
+                    );
+                    ui.add_space(4.0);
+                    ui.label("你也可以随时再次点击「自由」恢复树形自动排版（不会丢失节点内容）。");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            self.freeform_warn_open = false;
+                        }
+                        if ui.add(egui::Button::new(RichText::new("确认进入自由模式").color(Color32::WHITE)).fill(p.acc)).clicked() {
+                            self.freeform_warn_open = false;
+                            self.set_freeform_mode(ctx, true);
+                        }
+                    });
+                });
+        }
     }
 }
 
