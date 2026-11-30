@@ -118,7 +118,7 @@ MindCraft is built for speed, clarity, and complete local ownership of your maps
 git clone https://github.com/gnawlrak/MindCraft.git
 cd MindCraft/app
 
-# Run all 158 unit tests offline
+# Run all 163 unit tests offline
 cargo test --locked
 
 # Run optimized Release build

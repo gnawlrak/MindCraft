@@ -21,3 +21,4 @@
 | Settings Modal (macOS Left-Rail) | `settings.rs` | `settings::tests::*` |
 | `.xmind` Persistence, Thumbnails & Export Suite (Vector PDF, MD Assets, Auto-Expand, Batch) | `document.rs`, `import.rs`, `export.rs`, `pdf_export.rs` | `document::tests::*`, `import::tests::*`, `export::tests::*` |
 | macOS Window & Finder Open | `macos_window.rs` | `macos_window::tests::*` |
+| Hand-drawn & Tapered Figures, Topic Overlap | `canvas.rs` (`sketch_phase`, `sketch_branch`, `sketch_passes`, `sketch_outline`, `tapered_branch`, `settle_rect`, `settle_overlapping_topics`) | `canvas::tests::{hand_drawn_branches_keep_their_shape_at_every_zoom, sketch_outline_wobbles_but_stays_inside_the_topic, tapered_branches_narrow_from_the_parent_to_the_child, floating_topics_only_lie_on_top_of_each_other_when_the_sheet_allows_it, settling_keeps_x_and_moves_a_topic_to_the_side_it_leans_to}` |

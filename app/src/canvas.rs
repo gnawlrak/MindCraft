@@ -320,7 +320,7 @@ fn child_range(text: &str, count: usize) -> Option<RangeInclusive<usize>> {
 struct Summary { index: usize, range: RangeInclusive<usize>, stroke: Stroke }
 
 struct Node {
-    id: String, raw_title: String, folded: bool, can_fold: bool, has_position: bool,
+    id: String, raw_title: String, folded: bool, can_fold: bool, has_position: bool, hand_drawn: bool,
     markers: Vec<String>, detached_owner: Option<usize>,
     parent: Option<usize>, kids: Vec<usize>, end: usize,
     side: f32, depth: usize, accent: Color, fill: Color, rect: Rect, span: f32,
@@ -413,6 +413,11 @@ impl Map {
             bottom += m.nodes[n].span * 0.5;
             i += 1;
         }
+        // Xmind only leaves floating topics on top of each other when the sheet allows it; the
+        // rest of the time they are pushed apart while laying out, not only while dragging.
+        if sheet["topicOverlapping"] != "overlap" {
+            m.settle_overlapping_topics();
+        }
         for (idx, node) in m.nodes.iter().enumerate() {
             if !node.id.is_empty() {
                 m.id_index.insert(node.id.clone(), idx);
@@ -421,6 +426,28 @@ impl Map {
         m.boundaries = m.compute_boundaries(p, theme, &raw_nodes);
         m.cached_bounds = m.nodes.iter().fold(Rect::NOTHING, |b,n| b.union(n.rect.expand(if n.folded(){18.}else{4.})));
         m
+    }
+    // Topics that carry a stored position (floating topics, free-positioned main branches) land
+    // wherever the file says. Unless the sheet allows overlapping they are nudged apart, moving
+    // each whole subtree so children travel with their parent.
+    fn settle_overlapping_topics(&mut self) {
+        let mut occupied: Vec<Rect> = self.nodes.iter().filter(|n| !n.has_position).map(|n| n.rect).collect();
+        let mut done: Vec<(usize, usize)> = Vec::new();
+        for i in 0..self.nodes.len() {
+            if !self.nodes[i].has_position || done.iter().any(|&(s, e)| (s..e).contains(&i)) {
+                continue;
+            }
+            let end = self.nodes[i].end.max(i + 1).min(self.nodes.len());
+            let settled = settle_rect(self.nodes[i].rect, &occupied, TOPIC_GAP);
+            let delta = settled.min - self.nodes[i].rect.min;
+            if delta != Vec2::ZERO {
+                for node in &mut self.nodes[i..end] {
+                    node.rect = node.rect.translate(delta);
+                }
+            }
+            occupied.extend(self.nodes[i..end].iter().map(|n| n.rect));
+            done.push((i, end));
+        }
     }
     fn index_of(&self, id: &str) -> Option<usize> {
         self.id_index.get(id).copied()
@@ -512,7 +539,7 @@ impl Map {
         let can_fold = !children(v, "attached").is_empty() || !children(v, "detached").is_empty();
         let mut n = Node {
             id: field(v, "id").to_owned(), raw_title: field(v, "title").to_owned(),
-            folded: v["branch"] == "folded", can_fold, has_position: v.get("position").is_some(),
+            folded: v["branch"] == "folded", can_fold, has_position: v.get("position").is_some(), hand_drawn: self.hand_drawn,
             markers, detached_owner,
             parent, kids:vec![], end:i+1, side, depth, accent, fill, rect:Rect::NOTHING, span:0., font, wrap, pad, labels,
             shape: shape.to_owned(), cjk_font:self.cjk_font.clone(),transform:style.text("fo:text-transform").to_owned(),endpoint:branch_style.text("arrow-end-class").to_owned(),compact: self.compact, classic,
@@ -1229,12 +1256,13 @@ impl Canvas {
                 // a near miss snaps back instead of detaching the branch.
                 let clear = map.nodes.iter().enumerate().all(|(j,n)| (i..end).contains(&j) || !n.rect.expand(28.).contains(world));
                 let mut center = world + *offset;
-                // Free-moving topics clear occupied bounds unless layering is enabled.
+                // Free-moving topics clear occupied bounds unless layering is enabled. The preview
+                // uses the same resolver as the layout, so dropping lands where the ghost was.
                 if (main_free || floating_free) && sheet["topicOverlapping"]!="overlap" {
                     let size=map.nodes[i].rect.size();
-                    let mut others:Vec<_>=map.nodes.iter().enumerate().filter(|(j,_)|!(i..end).contains(j)).map(|(_,n)|n.rect).collect();
-                    others.sort_by(|a,b|a.top().total_cmp(&b.top()));
-                    for r in others {if Rect::from_center_size(center,size).intersects(r) {center.y=r.bottom()+size.y*0.5+6.;}}
+                    let others:Vec<_>=map.nodes.iter().enumerate().filter(|(j,_)|!(i..end).contains(j)).map(|(_,n)|n.rect).collect();
+                    let settled=settle_rect(Rect::from_center_size(center,size),&others,TOPIC_GAP);
+                    center.y=settled.center().y;
                 }
                 let delta = center-map.nodes[i].rect.center();
                 let mut j=i;
@@ -1733,32 +1761,23 @@ fn draw_edges(p:&Painter,map:&Map,v:View) {
         let curve=egui::epaint::CubicBezierShape::from_points_stroke(pts,false,Color::TRANSPARENT,stroke);
         let tapered = map.tapered && parent.depth == 0 && n.line_class.is_empty();
         let hand_drawn = map.hand_drawn;
-        if tapered {
-            let flat = curve.flatten(Some(0.6));
-            if flat.len() >= 2 {
-                let mut left = Vec::with_capacity(flat.len());
-                let mut right = Vec::with_capacity(flat.len());
-                for (idx, &pt) in flat.iter().enumerate() {
-                    let t = idx as f32 / (flat.len() - 1) as f32;
-                    let tangent = if idx + 1 < flat.len() { flat[idx + 1] - pt } else { pt - flat[idx - 1] };
-                    let norm = tangent.normalized().rot90();
-                    let hw = ((1.0 - t) * 2.8 + t * 0.7) * v.z;
-                    left.push(pt + norm * hw);
-                    right.push(pt - norm * hw);
-                }
-                right.reverse();
-                left.extend(right);
-                p.add(egui::Shape::convex_polygon(left, stroke.color, Stroke::NONE));
-            }
-        } else if hand_drawn {
-            let mut flat = curve.flatten(Some(1.0));
-            for (idx, pt) in flat.iter_mut().enumerate() {
-                if idx > 0 && idx + 1 < 1000 {
-                    let h = (((idx as u32).wrapping_mul(2654435761) >> 24) as f32 / 255.0 - 0.5) * 2.0 * v.z;
-                    pt.y += h;
+        if tapered || hand_drawn {
+            // Both styles are shaped in map units: sampling the screen-space curve made the
+            // ribbon and the wobble change shape on every zoom level.
+            let (aw, bw) = (v.world(a), v.world(b));
+            let wdx = (bw.x - aw.x).abs() * 0.52;
+            let wctrl = if classic_curve {
+                [aw, aw, bw - vec2(wdx * 1.35 * side, 0.), bw]
+            } else {
+                [aw, aw + vec2(wdx * side, 0.), bw - vec2(wdx * side, 0.), bw]
+            };
+            if tapered {
+                tapered_branch(p, &v, wctrl, stroke.color, stroke.width);
+            } else {
+                for (path, ink_width, alpha) in sketch_passes(&v, wctrl, &n.id, stroke.width) {
+                    p.add(egui::Shape::line(path, Stroke::new(ink_width, stroke.color.gamma_multiply(alpha))));
                 }
             }
-            p.add(egui::Shape::line(flat, stroke));
         } else {
             match n.line_class.as_str() {
                 "straight" => patterned_line(p,vec![a,b],stroke,&n.line_pattern,v.z),
@@ -1774,10 +1793,104 @@ fn draw_edges(p:&Painter,map:&Map,v:View) {
     }
 }
 
+// Space left between topics that had to be pushed apart.
+const TOPIC_GAP: f32 = 10.0;
+
+// Slides a rect away from everything it collides with, on the side it already leans to, so a
+// topic flicked upwards settles above its neighbour instead of jumping below the whole map.
+fn settle_rect(mut rect: Rect, occupied: &[Rect], gap: f32) -> Rect {
+    for _ in 0..64 {
+        let Some(hit) = occupied.iter().copied().find(|r| r.intersects(rect)) else { break };
+        let push = (hit.height() + rect.height()) * 0.5 + gap;
+        let dy = if rect.center().y < hit.center().y { -push } else { push };
+        rect = rect.translate(vec2(0., dy));
+    }
+    rect
+}
+
 // The bracket keeps its upright right next to the parent, so siblings line up into one rail.
 fn branch_rail(a_x:f32,b_x:f32,side:f32,z:f32) -> f32 {
     let span=(b_x-a_x).abs();
     a_x+side*(16.*z).min(span*0.5)
+}
+
+fn bezier_at(ctrl:[Pos2;4],t:f32) -> Pos2 {
+    let u=1.-t;
+    let w=[u*u*u,3.*u*u*t,3.*u*t*t,t*t*t];
+    let mut x=0.;
+    let mut y=0.;
+    for (k,p) in ctrl.iter().enumerate() {
+        x+=p.x*w[k];
+        y+=p.y*w[k];
+    }
+    pos2(x,y)
+}
+
+fn bezier_tangent(ctrl:[Pos2;4],t:f32) -> Vec2 {
+    let u=1.-t;
+    let d=(ctrl[1]-ctrl[0])*(3.*u*u)+(ctrl[2]-ctrl[1])*(6.*u*t)+(ctrl[3]-ctrl[2])*(3.*t*t);
+    if d.length()<1e-4 {Vec2::X} else {d.normalized()}
+}
+
+// One stable phase per topic, so a branch wobbles the same way on every frame and zoom level.
+fn sketch_phase(id:&str) -> f32 {
+    let mut h:u32=2_166_136_261;
+    for b in id.bytes() {
+        h=(h^b as u32).wrapping_mul(16_777_619);
+    }
+    (h%628) as f32*0.01
+}
+
+// Three incommensurate waves faded out at both ends: the line reads as drawn by hand but still
+// leaves and arrives exactly on the parent and child baselines. `slide` offsets the whole stroke
+// along its normal so several passes can overlap into uneven ink.
+fn sketch_branch(v:&View,ctrl:[Pos2;4],phase:f32,amp:f32,slide:f32) -> Vec<Pos2> {
+    let steps=40;
+    (0..=steps).map(|i| {
+        let t=i as f32/steps as f32;
+        let norm=bezier_tangent(ctrl,t).rot90();
+        let wave=(t*5.1+phase).sin()*0.5+(t*9.7+phase*1.3).sin()*0.32+(t*17.3+phase*2.1).sin()*0.18;
+        // `sin(pi)` is a hair below zero in f32; clamp before the root so the last point stays real.
+        let ends=(t*std::f32::consts::PI).sin().max(0.).sqrt();
+        v.screen(bezier_at(ctrl,t)+norm*((wave*amp+slide)*ends))
+    }).collect()
+}
+
+// Three passes over the same curve, each a little off and a little thinner or fainter: a quick
+// pen stroke is never one clean line.
+fn sketch_passes(v:&View,ctrl:[Pos2;4],id:&str,width:f32) -> Vec<(Vec<Pos2>,f32,f32)> {
+    let phase=sketch_phase(id);
+    let amp=(width*1.7).clamp(1.4,3.4);
+    vec![
+        (sketch_branch(v,ctrl,phase,amp,-0.7*width),(width*0.55).max(0.6),0.55),
+        (sketch_branch(v,ctrl,phase+1.1,amp*0.8,0.15*width),width,1.0),
+        (sketch_branch(v,ctrl,phase+2.6,amp*1.15,0.75*width),(width*0.4).max(0.45),0.40),
+    ]
+}
+
+// A tapered branch is a filled ribbon. epaint only fills convex outlines, so the band is emitted
+// as a triangle strip rather than one outline that would fold over its own bend.
+fn tapered_branch(p:&Painter,v:&View,ctrl:[Pos2;4],color:Color,width:f32) {
+    let steps=48;
+    // A tapered branch reads as a wedge only when the parent end is clearly fatter than the
+    // ordinary line, and the child end almost vanishes.
+    let root=(width*1.9).max(2.6);
+    let tip=(width*0.14).max(0.22);
+    let mut mesh=egui::Mesh::default();
+    for i in 0..=steps {
+        let t=i as f32/steps as f32;
+        let pt=bezier_at(ctrl,t);
+        let norm=bezier_tangent(ctrl,t).rot90();
+        let hw=tip+(root-tip)*(1.-t).powf(1.4);
+        mesh.colored_vertex(v.screen(pt+norm*hw),color);
+        mesh.colored_vertex(v.screen(pt-norm*hw),color);
+    }
+    for i in 0..steps as u32 {
+        let k=i*2;
+        mesh.add_triangle(k,k+1,k+2);
+        mesh.add_triangle(k+1,k+3,k+2);
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 fn draw_endpoint(p:&Painter,b:Pos2,side:f32,endpoint:&str,stroke:Stroke,z:f32) {
@@ -1865,6 +1978,27 @@ fn dashed_polyline(points:&[Pos2],stroke:Stroke,cycle:&[(f32,f32)],unit:f32) -> 
     out
 }
 
+// A hand-drawn border: the outline is resampled and pushed in and out along its own normal so the
+// edge looks inked rather than measured.
+fn sketch_outline(path:&[Pos2],z:f32,phase:f32) -> Vec<Pos2> {
+    let mut out:Vec<Pos2>=Vec::new();
+    let step=(11.*z).max(4.);
+    for i in 0..path.len().saturating_sub(1) {
+        let (a,b)=(path[i],path[i+1]);
+        let len=(b-a).length();
+        if len<0.01 {continue;}
+        let normal=(b-a).normalized().rot90();
+        let segs=((len/step).ceil() as usize).max(1);
+        for k in 0..segs {
+            let t=k as f32/segs as f32;
+            let seed=phase+i as f32*1.7;
+            let wave=(t*3.1+seed).sin()*0.55+(t*7.7+seed*1.9).sin()*0.45;
+            out.push(a+(b-a)*t+normal*(wave*1.1*z));
+        }
+    }
+    out
+}
+
 fn topic_body(p:&Painter,n:&Node,r:Rect,radius:f32,z:f32) {
     let border=Stroke::new(n.border.width*z,n.border.color);
     if n.shape=="underline" {
@@ -1879,7 +2013,8 @@ fn topic_body(p:&Painter,n:&Node,r:Rect,radius:f32,z:f32) {
         return;
     }
     let radius=match n.shape.as_str() {"rect"=>0.,"ellipserect"|"ellipticrectangle"=>r.height()*0.5,_=>radius};
-    if !matches!(n.shape.as_str(),"diamond"|"hexagon"|"ellipse"|"parallelogram"|"cloud") && !matches!(n.border_pattern.as_str(),"dot"|"dash") {
+    let sketchy = n.hand_drawn && n.border_pattern != "none";
+    if !sketchy && !matches!(n.shape.as_str(),"diamond"|"hexagon"|"ellipse"|"parallelogram"|"cloud") && !matches!(n.border_pattern.as_str(),"dot"|"dash") {
         p.rect(r,radius,n.fill,if n.border_pattern=="none" {Stroke::NONE} else {border},egui::StrokeKind::Inside);
         return;
     }
@@ -1892,7 +2027,15 @@ fn topic_body(p:&Painter,n:&Node,r:Rect,radius:f32,z:f32) {
         _=>{let mut pts=Vec::new();egui::epaint::tessellator::path::rounded_rectangle(&mut pts,r,egui::epaint::CornerRadiusF32::same(radius));pts},
     };
     p.add(egui::Shape::convex_polygon(path.clone(),n.fill,Stroke::NONE));
-    path.push(path[0]); patterned_line(p,path,border,&n.border_pattern,z);
+    path.push(path[0]);
+    if sketchy {
+        let ink = border.width.max(1.2*z);
+        let phase = sketch_phase(&n.id);
+        p.add(egui::Shape::line(sketch_outline(&path,z,phase),Stroke::new(ink,border.color)));
+        p.add(egui::Shape::line(sketch_outline(&path,z,phase+1.7),Stroke::new(ink*0.7,border.color.gamma_multiply(0.45))));
+    } else {
+        patterned_line(p,path,border,&n.border_pattern,z);
+    }
 }
 
 pub(crate) fn paint_example_preview(p:&Painter,r:Rect,sheet:&Value) {
@@ -2974,6 +3117,108 @@ mod tests {
         assert_eq!(family("Alpha"), "Menlo");
         assert_eq!(family("Bravo"), "");
         assert_eq!(family("Charlie"), "NeverMind");
+    }
+
+
+    fn map_for(sheet: &Value) -> Map {
+        let ctx = egui::Context::default();
+        let mut built = None;
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))), ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    built = Some(Map::build(&p, sheet, 0, 0));
+                });
+            },
+        );
+        built.expect("map")
+    }
+
+    fn float_rects(map: &Map) -> Vec<Rect> {
+        ["f1", "f2", "f3"].iter().filter_map(|id| map.index_of(id).map(|i| map.nodes[i].rect)).collect()
+    }
+
+    fn stacked_sheet(overlap: bool) -> Value {
+        let mut sheet = serde_json::json!({"class":"sheet","title":"t","rootTopic":{"id":"root","title":"Root","children":{
+            "attached":[{"id":"a","title":"A"}],
+            "detached":[
+                {"id":"f1","title":"浮动一","position":{"x":-60.,"y":120.}},
+                {"id":"f2","title":"浮动二","position":{"x":-40.,"y":124.}},
+                {"id":"f3","title":"浮动三","position":{"x":-20.,"y":128.}}
+            ]}}});
+        if overlap {
+            sheet["topicOverlapping"] = serde_json::json!("overlap");
+        }
+        sheet
+    }
+
+    #[test]
+    fn floating_topics_only_lie_on_top_of_each_other_when_the_sheet_allows_it() {
+        let loose = float_rects(&map_for(&stacked_sheet(false)));
+        assert_eq!(loose.len(), 3, "the fixture must keep all three floating topics");
+        for (i, a) in loose.iter().enumerate() {
+            for b in loose.iter().skip(i + 1) {
+                assert!(!a.intersects(*b), "主题层叠关闭时浮动主题仍然叠在一起: {a:?} vs {b:?}");
+            }
+        }
+        let stacked = float_rects(&map_for(&stacked_sheet(true)));
+        assert!(stacked[0].intersects(stacked[1]) && stacked[1].intersects(stacked[2]), "主题层叠开启时应保留存储坐标: {stacked:?}");
+    }
+
+    #[test]
+    fn settling_keeps_x_and_moves_a_topic_to_the_side_it_leans_to() {
+        let blocker = Rect::from_min_size(pos2(0., 0.), vec2(100., 40.));
+        let below = settle_rect(Rect::from_min_size(pos2(10., 10.), vec2(100., 40.)), &[blocker], 10.);
+        assert!(!below.intersects(blocker));
+        assert!(below.top() >= blocker.bottom(), "下方的主题继续向下让位");
+        assert!((below.center().x - 60.).abs() < 0.01, "避让只改纵向位置");
+        let above = settle_rect(Rect::from_min_size(pos2(10., -30.), vec2(100., 40.)), &[blocker], 10.);
+        assert!(above.bottom() <= blocker.top(), "上方的主题继续向上让位");
+    }
+
+    #[test]
+    fn hand_drawn_branches_keep_their_shape_at_every_zoom() {
+        let ctrl = [pos2(0., 0.), pos2(40., 0.), pos2(120., 60.), pos2(180., 60.)];
+        let near = View { origin: Pos2::ZERO, z: 1. };
+        let far = View { origin: pos2(37., -11.), z: 2. };
+        let one = sketch_branch(&near, ctrl, 0.7, 3.0, -1.4);
+        let two = sketch_branch(&far, ctrl, 0.7, 3.0, -1.4);
+        assert_eq!(one.len(), two.len());
+        for (a, b) in one.iter().zip(two.iter()) {
+            let back = far.world(*b);
+            assert!((*a - back).length() < 0.001, "手绘线的形状不能随缩放改变: {a:?} vs {back:?}");
+        }
+        assert!((one[0] - ctrl[0]).length() < 0.001, "起点必须落在父主题边缘");
+        assert!((one[one.len() - 1] - ctrl[3]).length() < 0.001, "终点必须落在子主题边缘");
+        let mid = one.len() / 2;
+        assert!((one[mid] - bezier_at(ctrl, 0.5)).length() > 0.3, "中段必须真的抖起来");
+    }
+
+    #[test]
+    fn sketch_outline_wobbles_but_stays_inside_the_topic() {
+        let outline = vec![pos2(0., 0.), pos2(100., 0.), pos2(100., 40.), pos2(0., 40.), pos2(0., 0.)];
+        let ink = sketch_outline(&outline, 1., 0.3);
+        assert!(ink.len() > 20, "边框要被重新采样成手绘折线");
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(100., 40.)).expand(2.);
+        assert!(ink.iter().all(|p| bounds.contains(*p)), "手绘边框不能跑到主题外面");
+        let wobble = ink.iter().map(|p| (p.y).abs().min((p.y - 40.).abs())).fold(0., f32::max);
+        assert!(wobble > 0.2, "边框必须抖起来");
+    }
+
+    #[test]
+    fn tapered_branches_narrow_from_the_parent_to_the_child() {
+        let shapes = painted_shapes(|p| {
+            tapered_branch(p, &View { origin: Pos2::ZERO, z: 1. }, [pos2(0., 50.), pos2(60., 50.), pos2(120., 50.), pos2(180., 50.)], Color::WHITE, 2.);
+        });
+        let mesh = shapes.iter().find_map(|s| if let egui::Shape::Mesh(m) = s { Some(m.clone()) } else { None }).expect("渐细分支应该画成一条带状网格");
+        let widths: Vec<f32> = (0..mesh.vertices.len() / 2)
+            .map(|i| (mesh.vertices[i * 2].pos - mesh.vertices[i * 2 + 1].pos).length())
+            .collect();
+        assert!(widths.len() > 8);
+        assert!(widths[0] > widths[widths.len() / 2] && widths[widths.len() / 2] > *widths.last().unwrap(), "宽度要从父主题到子主题单调递减: {:?}", widths);
+        assert!(widths[0] >= 3.0, "父端要明显比普通线粗");
+        assert!(*widths.last().unwrap() < 1.5, "子端要细成一条线与主题相接");
     }
 
     fn painted_shapes(f: impl FnOnce(&egui::Painter)) -> Vec<egui::Shape> {

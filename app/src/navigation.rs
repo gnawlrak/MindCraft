@@ -230,6 +230,9 @@ mod tests {
     #[test]
     fn spatial_fallback_uses_edge_gap_then_perpendicular_distance() {
         let mut e = editor();
+        // This fixture needs its hand-picked coordinates; letting the layout push overlapping
+        // floating topics apart would move them before the arrows ever run.
+        e.doc.sheets[0]["topicOverlapping"] = json!("overlap");
         e.doc.sheets[0]["rootTopic"] = json!({"id":"r","title":"box","children":{"detached":[
             {"id":"diagonal","title":"box","position":{"x":30,"y":150}},
             {"id":"far","title":"box","position":{"x":200,"y":0}},
