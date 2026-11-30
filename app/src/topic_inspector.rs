@@ -564,10 +564,14 @@ const THICK: &[(&str, &str)] = &[
     ("粗", "6px"),
     ("加粗", "8px"),
 ];
-const ENDPOINTS: &[(&str, &str)] = &[
+pub(crate) const ENDPOINTS: &[(&str, &str)] = &[
     ("无", "org.xmind.arrowShape.none"),
     ("三角", "org.xmind.arrowShape.triangle"),
     ("圆点", "org.xmind.arrowShape.dot"),
+    ("方块", "org.xmind.arrowShape.square"),
+    ("菱形", "org.xmind.arrowShape.diamond"),
+    ("竖杠", "org.xmind.arrowShape.bar"),
+    ("空心圆", "org.xmind.arrowShape.circle"),
 ];
 impl Editor {
     fn prop_menu(
@@ -948,26 +952,31 @@ impl Editor {
                     "solid",
                     Some(match pat.as_str() {
                         "dash" => "┄ ┄ ┄",
+                        "longDash" => "─ ─ ─",
                         "dot" => "· · · ·",
+                        "dashDot" => "┄ · ┄",
                         "none" => "∕",
                         _ => "────────",
                     }),
                     PATTERNS,
                 );
                 let end = self.selected_property("arrow-end-class");
+                let end_face = match end.rsplit('.').next().unwrap_or("") {
+                    "triangle" => "→",
+                    "dot" => "•",
+                    "square" => "■",
+                    "diamond" => "◆",
+                    "bar" => "▏",
+                    "circle" => "○",
+                    _ => "─",
+                };
                 self.prop_menu(
                     ui,
                     "终点",
                     small,
                     "arrow-end-class",
                     ENDPOINTS[0].1,
-                    Some(if end.ends_with("triangle") {
-                        "→"
-                    } else if end.ends_with("dot") {
-                        "•"
-                    } else {
-                        "─"
-                    }),
+                    Some(end_face),
                     ENDPOINTS,
                 );
             });

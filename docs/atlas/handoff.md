@@ -47,4 +47,10 @@
 - Added `app/src/fonts.rs`: discovers 30+ curated macOS/system fonts across `中文字体` (PingFang SC, Hiragino Sans GB, Heiti SC, Heiti Light, Songti SC, Kaiti SC, Yuanti SC, Hiragino Mincho), `无衬线`, `衬线`, `手写与展示`, `等宽代码`, plus user-installed fonts from `/Library/Fonts` & `~/Library/Fonts`.
 - Lazy-loads selected font families on demand (`fonts::ensure_family`), deferring `FontFamily::Name` usage until `ctx.set_fonts` takes effect on the next frame (avoiding mid-frame egui panics), validates font bytes via `catch_unwind` before registration, and preserves `"cjk"`, `"symbols"` (`⇧`/`⌥`/`⌘`), and `"lucide"` icon fallbacks.
 - Wired per-topic `fo:font-family`, global `fo:font-family`, and `cjk-font-family` rendering in `canvas.rs`, and upgraded the font pickers in `topic_inspector.rs` & `map_inspector.rs` (`fonts::apply_global_system_font` / `reset_global_system_font`).
-- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **140 passed, 0 failed** (including `switching_font_mid_frame_never_panics_and_renders_on_next_frame` and `all_curated_catalog_fonts_load_and_render_without_panic`).
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **143 passed, 0 failed** (including `switching_font_mid_frame_never_panics_and_renders_on_next_frame` and `all_curated_catalog_fonts_load_and_render_without_panic`).
+
+## Branch Styles (latest)
+- The `分支` inspector went from 3 line shapes / 3 arrow ends / 4 patterns to **5 / 7 / 6**: added `圆角折角`, `方括号` (shared sibling rail via `branch_rail`), arrow ends `方块` / `菱形` / `竖杠` / `空心圆`, and patterns `长虚线` / `点划线` (new `dashed_polyline` cycle walker; `dashDot` uses two dash lengths per cycle).
+- `export.rs` learned the same tables (`12,6` long dash, `10,4,2,4` dash-dot, `bracket` polyline), so SVG export matches the canvas.
+- Suite is **143 passed**; the new guard test walks the inspector tables and fails when an option has no painter branch, which is the failure mode behind "点了没反应".
+- Evidence: `app/shots/branches/{01-branch-styles,03-endpoint-matrix,04-endpoint-zoom,05-bracket}.png` (reviewed).

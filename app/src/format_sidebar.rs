@@ -16,12 +16,21 @@ const SHAPES: &[(&str, &str)] = &[
     ("云朵", "org.xmind.topicShape.cloud"),
     ("堆叠", "org.xmind.topicShape.stack"),
 ];
-const BRANCHES: &[(&str, &str)] = &[
+pub(crate) const BRANCHES: &[(&str, &str)] = &[
     ("曲线", "org.xmind.branchConnection.curve"),
     ("直线", "org.xmind.branchConnection.straight"),
     ("折角", "org.xmind.branchConnection.elbow"),
+    ("圆角折角", "org.xmind.branchConnection.roundedElbow"),
+    ("方括号", "org.xmind.branchConnection.bracket"),
 ];
-const PATTERNS: &[(&str, &str)] = &[("实线", "solid"), ("虚线", "dash"), ("点线", "dot"), ("无", "none")];
+pub(crate) const PATTERNS: &[(&str, &str)] = &[
+    ("实线", "solid"),
+    ("虚线", "dash"),
+    ("长虚线", "longDash"),
+    ("点线", "dot"),
+    ("点划线", "dashDot"),
+    ("无", "none"),
+];
 
 fn color(n: u32) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)

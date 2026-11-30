@@ -175,7 +175,9 @@ pub fn to_svg(ctx: &egui::Context, sheet: &Value, layout: usize, palette: usize)
         }
         let dash = match edge.pattern.as_str() {
             "dash" => " stroke-dasharray=\"6,4\"",
+            "longDash" => " stroke-dasharray=\"12,6\"",
             "dot" => " stroke-dasharray=\"2,3\"",
+            "dashDot" => " stroke-dasharray=\"10,4,2,4\"",
             _ => "",
         };
         let d = match edge.class.as_str() {
@@ -185,6 +187,14 @@ pub fn to_svg(ctx: &egui::Context, sheet: &Value, layout: usize, palette: usize)
                 format!(
                     "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}",
                     edge.from.x, edge.from.y, mx, edge.from.y, mx, edge.to.y, edge.to.x, edge.to.y
+                )
+            }
+            "bracket" => {
+                let side = if edge.to.x >= edge.from.x { 1. } else { -1. };
+                let rail = edge.from.x + side * (16_f32).min((edge.to.x - edge.from.x).abs() * 0.5);
+                format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2}",
+                    edge.from.x, edge.from.y, rail, edge.from.y, rail, edge.to.y, edge.to.x, edge.to.y
                 )
             }
             _ => format!(

@@ -49,3 +49,9 @@
 - `canvas.rs` stores `Node::font_family` from `Style::text("fo:font-family")` (and `Map::cjk_font` from `cjk-font-family`) and builds its `LayoutJob` with `FontId::new(size, family)`; the CJK override splits runs by codepoint range exactly as the old `Songti SC` special case did.
 - The `样式 → 文本 → 字体` menu and the `画布` tab's `全局字体` / `中日韩字体` / `系统字体` pickers all read `fonts::catalog()` (grouped with separators, `fonts::display_label` for the closed state); picking a face writes the same document keys the renderer already read.
 
+## Branch Styling
+- `line-class` (short code after the last `.`): `curve` / `straight` / `elbow` (midpoint rail) / `roundedElbow` / `bracket`. `bracket` uses `branch_rail(a.x, b.x, side, z) = a.x + side*min(16z, span/2)`, so every sibling of one parent draws the same upright and the group reads as a single bracket. Classic documents keep `roundedElbow` when the value is empty and the parent is not the root.
+- `arrow-end-class`: `none` / `triangle` / `dot` / `square` / `diamond` / `bar` / `circle`, all painted by `draw_endpoint` at the child-side anchor `b` (offset along `side`; `bar` is perpendicular to the line).
+- `line-pattern`: `solid`, `dash`, `longDash`, `dot`, `dashDot` (all via `patterned_line`), `none` (draws nothing). `dashed_polyline` walks the polyline once and emits `Shape::line` runs per `(on, gap)` cycle, so multi-length patterns (dot-dash) need no special case; `unit = max(z, stroke.width, 0.5)` keeps dashes visible at high zoom.
+- `export.rs` mirrors both tables (`stroke-dasharray` for `dash`/`longDash`/`dot`/`dashDot`, `M/L` path for `bracket`), so SVG export never disagrees with the canvas.
+- `canvas::tests::every_branch_option_in_the_inspector_is_handled_by_the_painter` walks `BRANCHES` / `ENDPOINTS` / `PATTERNS` and fails if a menu entry has no painter branch or paints nothing — the guard against "点了没反应".

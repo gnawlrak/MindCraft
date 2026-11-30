@@ -1554,14 +1554,33 @@ fn draw_edges(p:&Painter,map:&Map<'_>,v:View) {
             match n.line_class {
                 "straight" => patterned_line(p,vec![a,b],stroke,n.line_pattern,v.z),
                 "elbow" => {let x=(a.x+b.x)*0.5; patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
+                "bracket" => {let x=branch_rail(a.x,b.x,side,v.z); patterned_line(p,vec![a,pos2(x,a.y),pos2(x,b.y),b],stroke,n.line_pattern,v.z);},
                 "roundedElbow" => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
                 "" if n.classic && parent.depth>0 => rounded_elbow(p,a,b,stroke,n.line_pattern,v.z),
-                _ if matches!(n.line_pattern,"dash"|"dot") => patterned_line(p,curve.flatten(Some(0.5)),stroke,n.line_pattern,v.z),
+                _ if !matches!(n.line_pattern,"solid"|"") => patterned_line(p,curve.flatten(Some(0.5)),stroke,n.line_pattern,v.z),
                 _ => {p.add(curve);},
             }
         }
-        if n.endpoint.ends_with(".triangle") {let back=b-vec2(8.*v.z*side,0.);p.add(egui::Shape::convex_polygon(vec![b,back+vec2(0.,4.*v.z),back-vec2(0.,4.*v.z)],stroke.color,Stroke::NONE));}
-        if n.endpoint.ends_with(".dot") {p.circle_filled(b-vec2(3.*v.z*side,0.),3.*v.z,stroke.color);}
+        draw_endpoint(p,b,side,n.endpoint,stroke,v.z);
+    }
+}
+
+// The bracket keeps its upright right next to the parent, so siblings line up into one rail.
+fn branch_rail(a_x:f32,b_x:f32,side:f32,z:f32) -> f32 {
+    let span=(b_x-a_x).abs();
+    a_x+side*(16.*z).min(span*0.5)
+}
+
+fn draw_endpoint(p:&Painter,b:Pos2,side:f32,endpoint:&str,stroke:Stroke,z:f32) {
+    let s = if side < 0. { -1.0_f32 } else { 1.0 };
+    match endpoint.rsplit('.').next().unwrap_or("") {
+        "triangle" => {let back=b-vec2(8.*z*s,0.);p.add(egui::Shape::convex_polygon(vec![b,back+vec2(0.,4.*z),back-vec2(0.,4.*z)],stroke.color,Stroke::NONE));}
+        "dot" => {p.circle_filled(b-vec2(3.*z*s,0.),3.*z,stroke.color);}
+        "square" => {let q=3.6*z;p.rect_filled(Rect::from_center_size(b-vec2(q*s,0.),vec2(2.*q,2.*q)),0.5*z,stroke.color);}
+        "diamond" => {let q=4.2*z;let c=b-vec2(q*s,0.);p.add(egui::Shape::convex_polygon(vec![c+vec2(q,0.),c+vec2(0.,q),c-vec2(q,0.),c-vec2(0.,q)],stroke.color,Stroke::NONE));}
+        "bar" => {let half=4.5*z;p.line_segment([b-vec2(0.,half),b+vec2(0.,half)],Stroke::new(stroke.width.max(1.5),stroke.color));}
+        "circle" => {p.circle_stroke(b-vec2(3.4*z*s,0.),3.2*z,Stroke::new(stroke.width.max(1.4),stroke.color));}
+        _ => {}
     }
 }
 
@@ -1580,10 +1599,61 @@ fn rounded_elbow(p:&Painter,a:Pos2,b:Pos2,stroke:Stroke,pattern:&str,z:f32) {
 
 fn patterned_line(p:&Painter,points:Vec<Pos2>,stroke:Stroke,pattern:&str,z:f32) {
     if stroke.is_empty() || pattern=="none" {return;}
-    if matches!(pattern,"dot"|"dash") {
-        let unit=z.max(stroke.width);
-        p.extend(egui::Shape::dashed_line(&points,stroke,unit*if pattern=="dot" {1.} else {3.5},unit*2.));
-    } else {p.add(egui::Shape::line(points,stroke));}
+    let cycle:&[(f32,f32)]=match pattern {
+        "dash" => &[(3.5,2.)],
+        "longDash" => &[(9.,3.)],
+        "dot" => &[(1.,2.)],
+        "dashDot" => &[(7.,2.5),(1.,2.5)],
+        _ => {p.add(egui::Shape::line(points,stroke));return;}
+    };
+    let unit=(z.max(stroke.width)).max(0.5);
+    p.extend(dashed_polyline(&points,stroke,cycle,unit));
+}
+
+// Each entry of `cycle` is one (dash, gap) pair in `unit` lengths, so patterns with more
+// than one dash length (dot-dash) stay a single walker.
+fn dashed_polyline(points:&[Pos2],stroke:Stroke,cycle:&[(f32,f32)],unit:f32) -> Vec<egui::Shape> {
+    let mut out=Vec::new();
+    let mut idx=0usize;
+    let mut on=true;
+    let mut want=(cycle[0].0*unit).max(0.5);
+    let mut run:Vec<Pos2>=Vec::new();
+    for pair in points.windows(2) {
+        let (a,b)=(pair[0],pair[1]);
+        let delta=b-a;
+        let len=delta.length();
+        if len<=f32::EPSILON {continue;}
+        let dir=delta/len;
+        let mut t=0.0_f32;
+        while t<len-1e-4 {
+            let step=want.min(len-t);
+            let start=a+dir*t;
+            let end=a+dir*(t+step);
+            if on {
+                if run.is_empty() {run.push(start);}
+                run.push(end);
+            }
+            t+=step;
+            want-=step;
+            if want<=1e-4 {
+                if on {
+                    if run.len()>=2 {out.push(egui::Shape::line(std::mem::take(&mut run),stroke));}
+                    run.clear();
+                    on=false;
+                    want=(cycle[idx].1*unit).max(0.5);
+                } else {
+                    idx=(idx+1)%cycle.len();
+                    on=true;
+                    want=(cycle[idx].0*unit).max(0.5);
+                    run.clear();
+                    run.push(end);
+                }
+            }
+        }
+        if on && run.last()!=Some(&b) {run.push(b);}
+    }
+    if run.len()>=2 {out.push(egui::Shape::line(run,stroke));}
+    out
 }
 
 fn topic_body(p:&Painter,n:&Node<'_>,r:Rect,radius:f32,z:f32) {
@@ -2573,5 +2643,94 @@ mod tests {
         assert_eq!(family("Alpha"), "Menlo");
         assert_eq!(family("Bravo"), "");
         assert_eq!(family("Charlie"), "NeverMind");
+    }
+
+    fn painted_shapes(f: impl FnOnce(&egui::Painter)) -> Vec<egui::Shape> {
+        let ctx = egui::Context::default();
+        let mut f = Some(f);
+        let out = ctx.run(
+            egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240., 160.))), ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    if let Some(f) = f.take() {
+                        f(&p);
+                    }
+                });
+            },
+        );
+        out.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    fn painted_len(shapes: &[egui::Shape]) -> f32 {
+        shapes
+            .iter()
+            .map(|s| match s {
+                egui::Shape::Path(p) => p.points.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>(),
+                egui::Shape::LineSegment { points, .. } => (points[1] - points[0]).length(),
+                _ => 0.,
+            })
+            .sum()
+    }
+
+    // The inspector must never offer a branch option the renderer ignores — that is exactly how
+    // "点了没反应" happens. Each table is checked against the codes the painter switches on.
+    #[test]
+    fn every_branch_option_in_the_inspector_is_handled_by_the_painter() {
+        use crate::editor::format_sidebar::{BRANCHES, ENDPOINTS, PATTERNS};
+        let classes = ["curve", "straight", "elbow", "roundedElbow", "bracket"];
+        for (label, code) in BRANCHES {
+            let short = code.rsplit('.').next().unwrap_or("");
+            assert!(classes.contains(&short), "分支形状「{label}」({code}) 没有对应的渲染分支");
+        }
+        assert_eq!(BRANCHES.len(), classes.len(), "渲染分支与菜单项数量不一致，说明有一边漏了");
+        let base = painted_shapes(|_| {}).len();
+        let ends = ["none", "triangle", "dot", "square", "diamond", "bar", "circle"];
+        for (label, code) in ENDPOINTS {
+            let short = code.rsplit('.').next().unwrap_or("");
+            assert!(ends.contains(&short), "终点「{label}」({code}) 没有对应的渲染分支");
+            let drawn = painted_shapes(|p| draw_endpoint(p, pos2(120., 80.), 1., code, Stroke::new(2_f32, Color::BLACK), 1.)).len() - base;
+            if short == "none" {
+                assert_eq!(drawn, 0, "终点「{label}」不该画任何东西");
+            } else {
+                assert!(drawn >= 1, "终点「{label}」({code}) 什么都没画出来");
+            }
+        }
+        for (label, code) in PATTERNS {
+            let drawn = painted_shapes(|p| patterned_line(p, vec![pos2(10., 10.), pos2(210., 10.)], Stroke::new(2_f32, Color::BLACK), code, 1.)).len() - base;
+            match *code {
+                "none" => assert_eq!(drawn, 0, "线型「{label}」不该画线"),
+                "solid" => assert_eq!(drawn, 1, "线型「{label}」应是一条连续的线"),
+                _ => assert!(drawn > 3, "线型「{label}」({code}) 应画成多段虚线而不是一条实线"),
+            }
+        }
+    }
+
+    #[test]
+    fn dash_patterns_keep_their_own_rhythm() {
+        let pts = vec![pos2(0., 0.), pos2(220., 0.)];
+        let run = |cycle: &[(f32, f32)]| dashed_polyline(&pts, Stroke::new(2_f32, Color::BLACK), cycle, 2.);
+        let dash = run(&[(3.5, 2.)]);
+        let expected = 220. * 3.5 / 5.5;
+        assert!((painted_len(&dash) - expected).abs() < 8., "虚线覆盖长度 {:.1}，期望约 {expected:.1}", painted_len(&dash));
+        let dot = run(&[(1., 2.)]);
+        assert!(painted_len(&dot) < painted_len(&dash), "点线应比虚线更稀");
+        let dash_dot = run(&[(7., 2.5), (1., 2.5)]);
+        let dash_count = dash.len();
+        let dash_dot_count = dash_dot.len();
+        assert!(dash_dot_count > dash_count / 2, "点划线每周期有两段，不应比虚线少一半以上");
+        assert_ne!(dash_count, dash_dot_count, "点划线必须与普通虚线区分开");
+        assert!((painted_len(&dash_dot) - 220. * 8. / 13.).abs() < 10., "点划线覆盖率不对");
+    }
+
+    #[test]
+    fn bracket_rail_sits_next_to_the_parent_and_siblings_share_it() {
+        let a = 100.;
+        let near = branch_rail(a, 260., 1., 1.);
+        let far = branch_rail(a, 300., 1., 1.);
+        assert_eq!(near, far, "同一父节点的兄弟必须共用同一条竖线，才会连成一个括号");
+        assert!(near > a && near < 260.);
+        assert!(branch_rail(a, 120., 1., 1.) < 120., "跨度很窄时竖线不能越过子主题边缘");
+        assert!(branch_rail(a, 260., -1., 1.) < a, "左侧分支的竖线方向相反");
     }
 }
