@@ -1046,13 +1046,26 @@ mod tests {
 
         let thumb_png = to_thumbnail_png(&doc.sheets[0], &doc, 0, 0).unwrap();
         let thumb_img = image::load_from_memory(&thumb_png).unwrap().to_rgba8();
-        assert!(thumb_img.width() > 40 && thumb_img.width() <= 480);
-        assert!(thumb_img.height() > 40 && thumb_img.height() <= 480);
+        assert!(thumb_img.width() > 40 && thumb_img.width() <= 480, "thumb {}x{}", thumb_img.width(), thumb_img.height());
+        assert!(thumb_img.height() > 40 && thumb_img.height() <= 480, "thumb {}x{}", thumb_img.width(), thumb_img.height());
 
         let trans_png = to_png_with_bg(&ctx, &doc.sheets[0], &doc, 0, 0, 1.0, true).unwrap();
         let trans_img = image::load_from_memory(&trans_png).unwrap().to_rgba8();
         assert_eq!(trans_img.get_pixel(0, 0).0[3], 0);
         assert!(trans_img.pixels().any(|p| p.0[3] > 200));
+    }
+
+    #[test]
+    fn exported_scenes_never_exceed_the_requested_bound() {
+        let doc = Document::demo();
+        let ctx = egui::Context::default();
+        crate::interface::style(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        for max_dim in [240_f32, 480., 1024., 4096.] {
+            let (_, w, h, _) = canvas::export_shapes_ex(&ctx, &doc.sheets[0], &doc, 0, 0, max_dim, 1.0, false);
+            assert!(w > 0 && h > 0, "max_dim {max_dim} gave {w}x{h}");
+            assert!(w <= max_dim as u32 && h <= max_dim as u32, "max_dim {max_dim} gave {w}x{h}");
+        }
     }
 
     #[test]

@@ -859,6 +859,9 @@ pub struct Editor {
     pub just_saved: Option<PathBuf>,
     pub(crate) last_message: String,
     pub(crate) message_at: Option<std::time::Instant>,
+    /// A warning that outlives the 3 s toast: canvas switches that change where
+    /// topics may land need to be readable while the user tries them out.
+    pub(crate) notice: Option<(String, std::time::Instant)>,
 }
 impl Editor {
     pub fn new(path: Option<PathBuf>, shot: Option<PathBuf>) -> Self {
@@ -922,6 +925,7 @@ impl Editor {
             just_saved: None,
             last_message: String::new(),
             message_at: None,
+            notice: None,
         };
         e.selection.push(e.selected.clone());
         if let Some(p) = path {
@@ -1032,6 +1036,11 @@ impl Editor {
         self.undo.push(self.snap());
         self.redo.clear();
         self.dirty = true;
+    }
+    /// Puts a warning under the toolbar that stays up long enough to be read
+    /// (the toast at the bottom clears after three seconds).
+    pub(crate) fn notice(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), std::time::Instant::now()));
     }
     pub fn history(&mut self, back: bool) {
         let s = if back {

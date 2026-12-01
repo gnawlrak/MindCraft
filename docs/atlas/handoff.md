@@ -72,9 +72,27 @@
 - **M2 (`feat(m2)`)**: C4 Freeform Mode toggle with explicit warning (refuses `.xmind`, defaults to `.mindcraft`, reversible to Tree mode) + B2 Enhanced relationship routing (`curve`/`straight`/`elbow`, patterns, dual arrows, flip/reset).
 - **M3 (`feat(m3)`)**: A3 Local multi-level folder library (`mounted_folders`, tree sidebar, breadcrumbs) + A4 Bidirectional real-time `.md` editing (`md_sync.rs`, frontmatter preservation, 1s external polling + conflict dialog).
 - **M4 (`feat(m4)`)**: B1 Topic inline rich text (`rich_text.rs`) & Markdown notes preview (`Panel::Notes`) + B3 Windows/Linux desktop parity & cross-platform CI/Release workflows (`.github/workflows/{ci,release}.yml`).
-- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **158 passed, 0 failed**; `cargo check --release` exit 0.
+- Verified `cargo test --locked --manifest-path "app/Cargo.toml"`: **163 passed, 0 failed**; `cargo check --release` exit 0.
 
 ## 0.3.0 Release (published)
 - PR #7 (`feat/m1-perf-and-export`) merged into `main` (`9a712fb`), tagged `v0.3.0` (`https://github.com/gnawlrak/MindCraft/releases/tag/v0.3.0`), asset `MindCraft-0.3.0-macos-arm64.dmg`.
 - Version bumped to `0.3.0` (build 5) in `app/Cargo.toml`, `app/Cargo.lock`, `app/packaging/Info.plist`, `CHANGELOG.md`, `README.md`, and `app/README.md`.
-- Local `main` synced with `origin/main` (**158 passed, 0 failed**), and `/Applications/MindCraft.app` updated in-place to `0.3.0` (build 5).
+- Local `main` synced with `origin/main` (**163 passed, 0 failed**), and `/Applications/MindCraft.app` updated in-place to `0.3.0` (build 5).
+
+## Complex Figure Polish (latest)
+- `手绘风格` no longer flickers with zoom: branch strokes are sampled in world space from a per-topic FNV phase (three passes) and topic borders are resampled and wobbled by `sketch_outline`; `sin(pi)` is negative in `f32`, so the end fade is clamped before the square root (that clamp removed a `NaN` vertex).
+- `渐细分支` now paints a `egui::Mesh` wedge (`(1-t)^1.4`, `1.9w → 0.14w`) instead of a `convex_polygon`, which used to triangulate the concave band into blobs.
+- `主题层叠` is wired into layout: `settle_overlapping_topics()` pushes overlapping floating topics apart vertically (subtree included) unless `topicOverlapping == "overlap"`; the drag preview shares `settle_rect`, so preview and landing agree.
+- Evidence: `app/shots/polish/{before,after}-{hand-drawn,tapered,overlap-off,overlap-on}.png`, `app/shots/polish/VERIFICATION.md`.
+- Verified `cargo test --locked`: **163 passed, 0 failed**; `cargo clippy --all-targets` 0 errors.
+
+## Flexible Floating Topic Toggle (latest)
+- `灵活自由主题` (`floatingTopicFlexible`) has a toolbar switch next to `自由模式` (Lucide `move`, `\u{e124}`); the canvas inspector row still works, and both read the same sheet key, so they cannot drift.
+- Flipping it writes `true` / removes the key through `Editor::toggle_floating_flexible()` (`map_inspector.rs`) and raises a nine-second warning band: `Editor::notice()` stores `(text, Instant)` in `Editor::notice`, `Editor::canvas_notice()` paints it under the toolbar with a coral border, `注意` heading and a dismiss button. The three-second bottom toast is deliberately not reused — this switch changes where topics may land, so the sentence has to stay readable.
+- Verified `cargo test --locked`: **164 passed, 0 failed** (`interface::chrome_tests::the_flexible_floating_toggle_sits_in_the_toolbar_and_warns_when_flipped` also fails when the button is removed, when the banner heading changes, or when the wording loses its consequence clause); `cargo clippy --all-targets` 0 errors.
+- Evidence: `app/shots/polish/toolbar-{off,on}.png` (switch inactive / active), `app/shots/polish/toolbar-notice{,-on}.png` (warning band, off→on and on→off wording).
+
+## Review Pass (latest)
+- Ran `open-code-review` over `origin/main..HEAD` (`ocr_review.sh --from origin/main --to HEAD --effort medium`); it reported three findings in `app/src/canvas.rs` and all three held up when checked against the code: brush width units (`stroke.width` is already `v.z`-scaled), the overlap solver measuring one rect instead of the subtree, and hand-drawn borders swallowing `border-line-pattern`.
+- Fixed all three; each carries a guard test that fails when the fix is reverted (`tapered_branches_thicken_once_per_zoom_level` measures the mesh through `draw_edges` at z=1 and z=2, `settling_keeps_whole_subtrees_apart_not_just_the_topics`, `hand_drawn_borders_keep_their_line_pattern` asserts no stroke runs round the whole topic).
+- 168 tests pass; frames at 100 % are pixel-identical to the previous pass, so the change only shows up while zoomed.

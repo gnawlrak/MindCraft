@@ -4,6 +4,21 @@ All notable changes to MindCraft will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `灵活自由主题` is a toolbar switch next to `自由模式` (the four-way arrow). Turning it on or off raises a warning band under the toolbar — coral border, `注意` heading, dismissible, nine seconds — that spells out what changes: floating topics stop being pushed clear of the other topics, so a drag can leave them on any spot and on top of something else. The canvas inspector row of the same name keeps working and stays in sync, because both read `floatingTopicFlexible` off the sheet.
+
+### Changed
+- `手绘风格` is now drawn in world space: branches take three inked passes whose wobble comes from a stable per-topic seed, and topic borders are resampled and nudged along their own normal — the sketch therefore looks the same at 25 % and at 400 % instead of re-rolling as you zoom, and reads as pen on paper rather than a compressed bitmap.
+- `渐细分支` is a real wedge: the curve is sampled in world space, the width follows a `(1-t)^1.4` ramp from `1.9×` to `0.14×` of the line width, and the band is filled as a triangle-strip mesh — `convex_polygon` used to triangulate the concave band into blobs.
+- `主题层叠` now affects the layout: with the switch off, floating topics that land on top of each other are pushed apart vertically (children travel with their parent) before the map is measured, and the drag preview runs the same `settle_rect` solver so it previews the landing spot. With the switch on the stored coordinates are kept, matching Xmind's `topicOverlapping`.
+
+### Fixed
+- The fading end of a hand-drawn branch no longer produces a `NaN` vertex: `sin(pi)` is a hair below zero in `f32`, so the taper is clamped before its square root.
+- `手绘风格` keeps a dashed or dotted border dashed: the two inked outlines now run through the line-pattern walker instead of being drawn solid.
+- `渐细分支` and the hand-drawn strokes thicken once per zoom, not twice: the brushes rebuild their geometry in map units, so they receive the sheet's line width instead of the already `v.z`-scaled screen width that made a 200 % zoom draw a wedge twice as fat as asked.
+- `主题层叠` settles whole subtrees: children travel with their floating parent, so the collision check measures the subtree footprint — a wide child could previously end up underneath the neighbouring topic even though the parent had been pushed clear.
+- Rendered images obey their size budget on every platform. `ceil(bounds * scale)` came back one pixel over the requested `max_dim` on x86 (the multiply contracts into an FMA, aarch64 does not), so a 480 px thumbnail was 481 px wide on Windows. The fitted size is now clamped to the bound; scenes large enough to hit the deliberate 0.25 scale floor still render larger rather than being crushed.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
